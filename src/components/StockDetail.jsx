@@ -1,6 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { computePeriodChipAnalysis, BROKER_LIST } from '../data/mockStocks';
-import { fetchSingleBrokerHistoryFromPortal, hydrateStockBrokerSeries } from '../services/liveStockService';
+import {
+  fetchSingleBrokerHistoryFromPortal,
+  hydrateStockBrokerSeries,
+  expandCompactBrokerHistory
+} from '../services/liveStockService';
 import { useIsMobile } from '../hooks/useIsMobile';
 
 export const STOCK_THEME_GROUPS = [
@@ -120,9 +124,37 @@ function SubIndicatorChart({
   const validBarVals = data
     .map(d => d[barKey])
     .filter(v => v !== null && v !== undefined && Number.isFinite(v));
-  const maxAbsBar = Math.max(10, ...validBarVals.map(v => Math.abs(v)));
-  const zeroY = height * 0.56;
-  const maxBarH = height * 0.4;
+  const maxPos = Math.max(0, ...validBarVals.filter(v => v > 0));
+  const maxNeg = Math.max(0, ...validBarVals.filter(v => v < 0).map(v => Math.abs(v)));
+  const totalSpan = Math.max(10, maxPos + maxNeg);
+  const topPad = 8;
+  const bottomPad = 8;
+  const usableH = Math.max(20, height - topPad - bottomPad);
+
+  // 依據正負柱體實際比例動態定位 0 軸，避免純賣超/重賣超分點柱狀圖被壓扁在底部看不見
+  let zeroY;
+  let posScale;
+  let negScale;
+  if (maxPos === 0 && maxNeg > 0) {
+    zeroY = topPad + 4;
+    posScale = 0;
+    negScale = (usableH - 4) / Math.max(10, maxNeg);
+  } else if (maxNeg === 0 && maxPos > 0) {
+    zeroY = height - bottomPad - 4;
+    posScale = (usableH - 4) / Math.max(10, maxPos);
+    negScale = 0;
+  } else {
+    const posRatio = Math.min(0.78, Math.max(0.22, maxPos / totalSpan));
+    zeroY = topPad + usableH * posRatio;
+    const availPos = zeroY - topPad;
+    const availNeg = height - bottomPad - zeroY;
+    const unifiedScale = Math.min(
+      availPos / Math.max(1, maxPos),
+      availNeg / Math.max(1, maxNeg)
+    );
+    posScale = unifiedScale;
+    negScale = unifiedScale;
+  }
 
   const validLineEntries = data
     .map((d, i) => ({ val: d[lineKey], barVal: d[barKey], chipPending: d.chipPending, i }))
@@ -168,18 +200,39 @@ function SubIndicatorChart({
           return null;
         }
         const val = Number(rawVal) || 0;
+        if (val === 0) {
+          return null;
+        }
         const x = padLeft + i * stepX + (stepX - barW) / 2;
-        const h = Math.max(1.5, (Math.abs(val) / maxAbsBar) * maxBarH);
-        const y = val >= 0 ? zeroY - h : zeroY;
-        const color = val >= 0 ? '#dc2626' : '#15803d';
+        const h = Math.max(2, Math.abs(val) * (val > 0 ? posScale : negScale));
+        const y = val > 0 ? zeroY - h : zeroY;
+        const color = val > 0 ? '#ef4444' : '#22c55e';
         return <rect key={i} x={x} y={y} width={barW} height={h} fill={color} />;
       })}
-      {linePoints && <polyline fill="none" stroke={lineColor} strokeWidth="1.6" points={linePoints} />}
-      <line x1={hoverX} y1={0} x2={hoverX} y2={height} stroke="var(--crosshair-color)" strokeWidth="1" />
-      <text x={width - padRight + 4} y={14} className="axis-label">
-        {Math.round(maxAbsBar).toLocaleString()}
+      {linePoints && <polyline fill="none" stroke={lineColor} strokeWidth="1.5" strokeOpacity="0.9" points={linePoints} />}
+      <line
+        x1={hoverX}
+        y1={0}
+        x2={hoverX}
+        y2={height}
+        stroke="var(--crosshair-color)"
+        strokeWidth="1"
+        strokeDasharray="2 2"
+        strokeOpacity="0.65"
+      />
+      {maxPos > 0 && (
+        <text x={width - padRight + 4} y={13} className="axis-label">
+          +{Math.round(maxPos).toLocaleString()}
+        </text>
+      )}
+      <text x={width - padRight + 4} y={Math.max(12, Math.min(height - 4, zeroY + 4))} className="axis-label">
+        0
       </text>
-      <text x={width - padRight + 4} y={zeroY + 4} className="axis-label">0</text>
+      {maxNeg > 0 && (
+        <text x={width - padRight + 4} y={height - 4} className="axis-label">
+          -{Math.round(maxNeg).toLocaleString()}
+        </text>
+      )}
     </svg>
   );
 }
@@ -376,19 +429,35 @@ export default function StockDetail({
 
   // 當使用者點選某個真實分點時，若該分點含有 zco0Path 且尚未抓取 60 日真實逐日歷史，背景自動向券商網站抓取
   useEffect(() => {
-    if (isMarketIndex) return;
-    const primaryId = selectedBrokerIds[0];
-    if (!primaryId) return;
-    if (stock.realBrokerDailyHistory?.[primaryId] || dynamicBrokerHistories[primaryId]) return;
-    const brokerObj = chipAnalysis.allBrokers?.find(b => b.id === primaryId);
-    if (brokerObj?.zco0Path) {
-      fetchSingleBrokerHistoryFromPortal(brokerObj.zco0Path, stock.kline).then(series => {
-        if (series && Array.isArray(series)) {
-          setDynamicBrokerHistories(prev => ({ ...prev, [primaryId]: series }));
-        }
-      });
-    }
-  }, [isMarketIndex, selectedBrokerIds, stock.code, stock.kline, stock.realBrokerDailyHistory, chipAnalysis.allBrokers, dynamicBrokerHistories]);
+    if (isMarketIndex || selectedBrokerIds.length === 0) return;
+    let cancelled = false;
+    selectedBrokerIds.forEach(bid => {
+      const cacheKey = `${stock.code}:${bid}`;
+      if (stock.realBrokerDailyHistory?.[bid] || activeStock.realBrokerDailyHistory?.[bid] || dynamicBrokerHistories[cacheKey]) {
+        return;
+      }
+      const brokerObj = chipAnalysis.allBrokers?.find(b => b.id === bid);
+      if (brokerObj?.zco0Path) {
+        fetchSingleBrokerHistoryFromPortal(brokerObj.zco0Path, stock.kline).then(series => {
+          if (!cancelled && series && Array.isArray(series)) {
+            setDynamicBrokerHistories(prev => ({ ...prev, [cacheKey]: series }));
+          }
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isMarketIndex,
+    selectedBrokerIds,
+    stock.code,
+    stock.kline,
+    stock.realBrokerDailyHistory,
+    activeStock.realBrokerDailyHistory,
+    chipAnalysis.allBrokers,
+    dynamicBrokerHistories
+  ]);
 
   const hasRealBrokerData = Boolean(
     stock?.hasRealBrokerReport ||
@@ -408,14 +477,23 @@ export default function StockDetail({
     }
   }, [stock?.code, hasRealBrokerData, isMarketIndex]);
 
-  // 僅回傳 100% 真實券商分點逐日歷史序列（絕不合成假 +11/-11 模擬柱）
+  // 僅回傳 100% 真實券商分點逐日歷史序列（若為壓縮格式 [date, buy, sell, net] 自動展開，絕不合成假數據）
   const resolveBrokerSeries = (targetId) => {
     if (!hasRealBrokerData) return null;
-    if (dynamicBrokerHistories[targetId]) return dynamicBrokerHistories[targetId];
-    if (stock.realBrokerDailyHistory?.[targetId]) return stock.realBrokerDailyHistory[targetId];
-    if (activeStock.realBrokerDailyHistory?.[targetId]) return activeStock.realBrokerDailyHistory[targetId];
-    if (activeStock.brokerSeries?.[targetId]) return activeStock.brokerSeries[targetId];
-    if (stock.brokerSeries?.[targetId]) return stock.brokerSeries[targetId];
+    const cacheKey = `${stock.code}:${targetId}`;
+    const raw =
+      dynamicBrokerHistories[cacheKey] ||
+      activeStock.realBrokerDailyHistory?.[targetId] ||
+      stock.realBrokerDailyHistory?.[targetId] ||
+      activeStock.brokerSeries?.[targetId] ||
+      stock.brokerSeries?.[targetId];
+
+    if (Array.isArray(raw) && raw.length > 0) {
+      if (Array.isArray(raw[0])) {
+        return expandCompactBrokerHistory(raw, stock.kline || []);
+      }
+      return raw;
+    }
 
     // 若無真實逐日歷史，一律留空 (null)，絕不憑空合成假數據
     const kline = stock.kline || [];
@@ -450,6 +528,18 @@ export default function StockDetail({
       }));
     }
     const ids = selectedBrokerIds;
+    const resolvedById = new Map();
+    ids.forEach(id => {
+      const series = resolveBrokerSeries(id);
+      if (Array.isArray(series)) {
+        const byDate = new Map();
+        series.forEach(item => {
+          if (item?.date) byDate.set(item.date, item);
+        });
+        resolvedById.set(id, { series, byDate });
+      }
+    });
+
     let runningCum = 0;
     let runningCostSum = 0;
     let runningBuyLots = 0;
@@ -462,8 +552,10 @@ export default function StockDetail({
       let anyValid = false;
 
       ids.forEach(id => {
-        const series = resolveBrokerSeries(id);
-        const rec = series?.[day.index];
+        const entry = resolvedById.get(id);
+        if (!entry) return;
+        const indexed = entry.series[day.index];
+        const rec = indexed && indexed.date === day.date ? indexed : entry.byDate.get(day.date) || indexed;
         if (rec && !rec.chipPending && rec.net !== null && rec.net !== undefined) {
           anyValid = true;
           buy += rec.buy || 0;
@@ -1446,15 +1538,30 @@ export default function StockDetail({
                   const bSum = Math.max(1, chipAnalysis.top15BuySum);
                   const sSum = Math.max(1, Math.abs(chipAnalysis.top15SellSum));
                   const buyPct = Math.round((bSum / (bSum + sSum)) * 100);
+                  const sellPct = 100 - buyPct;
                   return (
                     <div className="detail-tug-strip mobile-tug-strip">
-                      <div className="tug-bar-track">
-                        <div className="tug-bar-buy" style={{ width: `${buyPct}%` }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          marginBottom: 4,
+                          fontVariantNumeric: 'tabular-nums'
+                        }}
+                      >
+                        <span className="val-up">
                           買方 +{chipAnalysis.top15BuySum.toLocaleString()}張 ({buyPct}%)
-                        </div>
-                        <div className="tug-bar-sell" style={{ width: `${100 - buyPct}%` }}>
-                          賣方 {chipAnalysis.top15SellSum.toLocaleString()}張
-                        </div>
+                        </span>
+                        <span className="val-down">
+                          賣方 {chipAnalysis.top15SellSum.toLocaleString()}張 ({sellPct}%)
+                        </span>
+                      </div>
+                      <div className="tug-bar-track" style={{ height: 10, minHeight: 10 }}>
+                        <div className="tug-bar-buy" style={{ width: `${buyPct}%`, height: '100%' }} />
+                        <div className="tug-bar-sell" style={{ width: `${sellPct}%`, height: '100%' }} />
                       </div>
                     </div>
                   );

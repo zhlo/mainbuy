@@ -482,7 +482,7 @@ export function normalizeZco0Path(path) {
   if (m) {
     return `/z/zc/zco/zco0/zco0.djhtm?a=${m[1]}&b=${m[2]}&BHID=${m[2]}&c=3`;
   }
-  if (!p.includes('&c=') && !p.includes('&C=' && !p.includes('&c=3'))) {
+  if (!p.includes('&c=') && !p.includes('&C=')) {
     p = p.includes('?') ? `${p}&c=3` : `${p}?c=3`;
   }
   return p;
@@ -1646,12 +1646,15 @@ export async function fetchOfficialStockData(
       main1 = Math.round(((rep1.top15BuySum + rep1.top15SellSum) / rep1Vol) * 100);
       rep1Bar.mainNet = rep1.top15BuySum + rep1.top15SellSum;
       rep1Bar.chipPending = false;
-      // 同步抓取買超第1名分點的過去60天真實逐日買賣超
+      // 同步抓取買超第1名與賣超第1名分點的過去60天真實逐日買賣超
       const topBuyer = rep1.buyers?.[0];
-      if (topBuyer?.zco0Path) {
-        const hist = await fetchSingleBrokerHistoryFromPortal(topBuyer.zco0Path, kline);
-        if (hist) realBrokerDailyHistory[topBuyer.id] = hist;
-      }
+      const topSeller = rep1.sellers?.[0];
+      const [buyerHist, sellerHist] = await Promise.all([
+        topBuyer?.zco0Path ? fetchSingleBrokerHistoryFromPortal(topBuyer.zco0Path, kline) : null,
+        topSeller?.zco0Path ? fetchSingleBrokerHistoryFromPortal(topSeller.zco0Path, kline) : null
+      ]);
+      if (buyerHist && topBuyer) realBrokerDailyHistory[topBuyer.id] = buyerHist;
+      if (sellerHist && topSeller) realBrokerDailyHistory[topSeller.id] = sellerHist;
     }
     if (rep5) {
       realBrokerReports[5] = rep5;
