@@ -38,13 +38,16 @@ const CORS_PROXIES = [
   url => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`
 ];
 
+export const DEFAULT_BROKER_PROXY_URL = 'https://mainbuy-broker-proxy.nomvo0o.workers.dev';
+
 export function getCustomBrokerProxyUrl() {
   const envProxy =
     typeof import.meta !== 'undefined' && import.meta.env?.VITE_BROKER_PROXY_URL
       ? String(import.meta.env.VITE_BROKER_PROXY_URL).trim()
       : '';
+  const fallbackProxy = envProxy || DEFAULT_BROKER_PROXY_URL;
   if (typeof window === 'undefined' || !window.localStorage) {
-    return envProxy;
+    return fallbackProxy;
   }
   try {
     const raw = window.localStorage.getItem('chipflow_datasource_config');
@@ -57,7 +60,7 @@ export function getCustomBrokerProxyUrl() {
   } catch {
     // ignore
   }
-  return envProxy;
+  return fallbackProxy;
 }
 
 export function buildCustomProxyUrl(proxyBase, targetUrl) {

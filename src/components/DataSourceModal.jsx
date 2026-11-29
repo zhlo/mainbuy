@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { buildCustomProxyUrl } from '../services/liveStockService';
+import { buildCustomProxyUrl, DEFAULT_BROKER_PROXY_URL } from '../services/liveStockService';
 
 export default function DataSourceModal({
   isOpen,
@@ -11,7 +11,9 @@ export default function DataSourceModal({
 }) {
   const [mode, setMode] = useState(dataSourceConfig.mode || 'live');
   const [finmindToken, setFinmindToken] = useState(dataSourceConfig.finmindToken || '');
-  const [brokerProxyUrl, setBrokerProxyUrl] = useState(dataSourceConfig.brokerProxyUrl || '');
+  const [brokerProxyUrl, setBrokerProxyUrl] = useState(
+    dataSourceConfig.brokerProxyUrl || DEFAULT_BROKER_PROXY_URL
+  );
   const [refreshInterval, setRefreshInterval] = useState(dataSourceConfig.refreshInterval || 5);
   const [savedNotice, setSavedNotice] = useState(false);
   const [proxyTestStatus, setProxyTestStatus] = useState({ state: 'idle', msg: '' });
