@@ -1,5 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { computePeriodChipAnalysis, BROKER_LIST } from '../data/mockStocks';
+import {
+  computePeriodChipAnalysis,
+  BROKER_LIST,
+  KEY_BROKER_TRACKING_MAP,
+  KEY_BROKER_TRACKING_CODES,
+  isStockKeyBroker
+} from '../data/mockStocks';
 import {
   fetchSingleBrokerHistoryFromPortal,
   hydrateStockBrokerSeries,
@@ -8,6 +14,11 @@ import {
 import { useIsMobile } from '../hooks/useIsMobile';
 
 export const STOCK_THEME_GROUPS = [
+  {
+    id: 'key-brokers',
+    name: '🔑 關鍵分點追蹤',
+    codes: KEY_BROKER_TRACKING_CODES
+  },
   {
     id: 'ccl',
     name: '⚡ CCL銅箔基板與載板',
@@ -426,6 +437,12 @@ export default function StockDetail({
   const chipAnalysis = useMemo(() => {
     return computePeriodChipAnalysis(activeStock, endDateIdx, periodDays);
   }, [activeStock, endDateIdx, periodDays]);
+
+  const stockKeyBrokerInfo = KEY_BROKER_TRACKING_MAP[stock?.code] || null;
+  const matchedKeyBrokerInPeriod = useMemo(() => {
+    if (!stockKeyBrokerInfo || !chipAnalysis?.allBrokers) return null;
+    return chipAnalysis.allBrokers.find(b => isStockKeyBroker(stock.code, b.name)) || null;
+  }, [stockKeyBrokerInfo, chipAnalysis, stock.code]);
 
   // 當使用者點選某個真實分點時，若該分點含有 zco0Path 且尚未抓取 60 日真實逐日歷史，背景自動向券商網站抓取
   useEffect(() => {
@@ -1567,6 +1584,59 @@ export default function StockDetail({
                   );
                 })()}
 
+                {/* 🔑 專屬關鍵分點快捷列（點擊直接鎖定看 60 日真實進出） */}
+                {stockKeyBrokerInfo && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '8px 10px',
+                      marginBottom: 8,
+                      borderRadius: 10,
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      border: '1px solid rgba(245, 158, 11, 0.45)',
+                      fontSize: '13.5px'
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ color: '#fbbf24' }}>🔑 關鍵分點：{stockKeyBrokerInfo.broker}</strong>
+                      {matchedKeyBrokerInPeriod ? (
+                        <span
+                          className={matchedKeyBrokerInPeriod.net >= 0 ? 'val-up' : 'val-down'}
+                          style={{ marginLeft: 6, fontWeight: 700 }}
+                        >
+                          ({periodDays}日 {matchedKeyBrokerInPeriod.net >= 0 ? `+${matchedKeyBrokerInPeriod.net.toLocaleString()}` : matchedKeyBrokerInPeriod.net.toLocaleString()} 張)
+                        </span>
+                      ) : (
+                        <span style={{ marginLeft: 6, fontSize: '12px', opacity: 0.8 }}>
+                          (本區間未進前15名，可切5/10/20日)
+                        </span>
+                      )}
+                    </div>
+                    {matchedKeyBrokerInPeriod && (
+                      <button
+                        type="button"
+                        onClick={() => handleMobileBrokerTap(matchedKeyBrokerInPeriod.id)}
+                        style={{
+                          flexShrink: 0,
+                          padding: '4px 10px',
+                          borderRadius: 8,
+                          border: '1px solid #f59e0b',
+                          background: selectedBrokerIds.includes(matchedKeyBrokerInPeriod.id) ? '#f59e0b' : 'transparent',
+                          color: selectedBrokerIds.includes(matchedKeyBrokerInPeriod.id) ? '#0b0f19' : '#fbbf24',
+                          fontWeight: 700,
+                          fontSize: '12.5px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {selectedBrokerIds.includes(matchedKeyBrokerInPeriod.id) ? '🎯 聯動中' : '🎯 看60日'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* 買賣超前 15 名單欄大字頁籤切換：[🔴 買超前15名] vs [🟢 賣超前15名] */}
                 <div className="mobile-buy-sell-tabs" role="tablist" aria-label="買賣超前15名切換">
                   <button
@@ -1608,12 +1678,21 @@ export default function StockDetail({
                   <div className="mobile-broker-single-list" id="mobile-broker-single-list">
                     {activeMobileBrokerList.slice(0, 15).map((b, idx) => {
                       const isChecked = selectedBrokerIds.includes(b.id);
+                      const isKeyBroker = isStockKeyBroker(stock.code, b.name);
                       return (
                         <div
                           key={b.id}
                           className={`mobile-broker-item-card ${
                             mobileBrokerSide === 'buy' ? 'tint-buy' : 'tint-sell'
                           } ${isChecked ? 'is-locked' : ''}`}
+                          style={
+                            isKeyBroker
+                              ? {
+                                  borderColor: 'rgba(245, 158, 11, 0.75)',
+                                  boxShadow: 'inset 3px 0 0 #f59e0b'
+                                }
+                              : undefined
+                          }
                           onClick={() => handleMobileBrokerTap(b.id)}
                           id={`mobile-broker-row-${idx + 1}`}
                         >
@@ -1621,6 +1700,21 @@ export default function StockDetail({
                             <div className="mbic-name-group">
                               <span className="mbic-rank">#{idx + 1}</span>
                               <strong className="mbic-name">{b.name}</strong>
+                              {isKeyBroker && (
+                                <span
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: 6,
+                                    background: 'rgba(245, 158, 11, 0.22)',
+                                    color: '#fbbf24',
+                                    border: '1px solid rgba(245, 158, 11, 0.6)'
+                                  }}
+                                >
+                                  🔑 關鍵分點
+                                </span>
+                              )}
                               {b.badgeLabel && (
                                 <span className={`tag-broker ${b.badgeClass}`}>
                                   {b.badgeLabel}
@@ -3268,6 +3362,58 @@ export default function StockDetail({
                 </div>
               </div>
 
+              {/* 🔑 專屬關鍵分點追蹤提示列（電腦版） */}
+              {stockKeyBrokerInfo && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 10px',
+                    marginBottom: 6,
+                    borderRadius: 6,
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    fontSize: '12.5px'
+                  }}
+                >
+                  <div>
+                    <strong style={{ color: '#fbbf24' }}>🔑 關鍵分點追蹤：{stockKeyBrokerInfo.broker}</strong>
+                    {matchedKeyBrokerInPeriod ? (
+                      <span
+                        className={matchedKeyBrokerInPeriod.net >= 0 ? 'val-up' : 'val-down'}
+                        style={{ marginLeft: 8, fontWeight: 700 }}
+                      >
+                        {periodDays}日買賣超 {matchedKeyBrokerInPeriod.net >= 0 ? `+${matchedKeyBrokerInPeriod.net.toLocaleString()}` : matchedKeyBrokerInPeriod.net.toLocaleString()} 張
+                      </span>
+                    ) : (
+                      <span style={{ marginLeft: 8, color: 'var(--text-muted)' }}>
+                        本區間未進前 15 名（可切換 5日 / 10日 / 20日 查看）
+                      </span>
+                    )}
+                  </div>
+                  {matchedKeyBrokerInPeriod && (
+                    <button
+                      type="button"
+                      onClick={() => toggleBrokerCheck(matchedKeyBrokerInPeriod.id)}
+                      style={{
+                        padding: '3px 10px',
+                        borderRadius: 6,
+                        border: '1px solid #f59e0b',
+                        background: selectedBrokerIds.includes(matchedKeyBrokerInPeriod.id) ? '#f59e0b' : 'transparent',
+                        color: selectedBrokerIds.includes(matchedKeyBrokerInPeriod.id) ? '#0b0f19' : '#fbbf24',
+                        fontWeight: 700,
+                        fontSize: '12px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {selectedBrokerIds.includes(matchedKeyBrokerInPeriod.id) ? '🎯 已鎖定看60日' : '🎯 一鍵鎖定看60日'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* 券商分點區間買賣超雙區塊（緊鄰上下排版，支援獨立捲軸瀏覽15家券商） */}
               <div className="broker-tables-split-container">
                 {/* 上半部券商分點表 */}
@@ -3373,6 +3519,7 @@ export default function StockDetail({
                         </tr>
                       ) : upperBrokerList.map(b => {
                         const isChecked = selectedBrokerIds.includes(b.id);
+                        const isKeyBroker = isStockKeyBroker(stock.code, b.name);
                         const matched = b.matchedLots ?? Math.min(b.buy, b.sell);
                         const realized = b.realizedWan ?? 0;
                         const unrealized = b.unrealizedWan ?? b.profitWan;
@@ -3383,6 +3530,7 @@ export default function StockDetail({
                             className={`broker-row ${b.net >= 0 ? 'row-tint-red' : 'row-tint-green'} ${
                               isChecked ? 'row-broker-active' : ''
                             }`}
+                            style={isKeyBroker ? { boxShadow: 'inset 3px 0 0 #f59e0b' } : undefined}
                             onClick={() => toggleBrokerCheck(b.id)}
                             title={profitTooltip}
                           >
@@ -3392,6 +3540,22 @@ export default function StockDetail({
                             <td className="b-col-name">
                               <div className="b-name-wrapper">
                                 <span className="b-name-text">{b.name}</span>
+                                {isKeyBroker && (
+                                  <span
+                                    style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      padding: '1px 5px',
+                                      borderRadius: 4,
+                                      background: 'rgba(245, 158, 11, 0.22)',
+                                      color: '#fbbf24',
+                                      border: '1px solid rgba(245, 158, 11, 0.6)',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    🔑 關鍵分點
+                                  </span>
+                                )}
                                 {b.badgeLabel && (
                                   <span className={`tag-broker ${b.badgeClass}`} title={b.desc}>
                                     {b.badgeLabel}
@@ -3510,6 +3674,7 @@ export default function StockDetail({
                         </tr>
                       ) : lowerBrokerList.map(b => {
                         const isChecked = selectedBrokerIds.includes(b.id);
+                        const isKeyBroker = isStockKeyBroker(stock.code, b.name);
                         const matched = b.matchedLots ?? Math.min(b.buy, b.sell);
                         const realized = b.realizedWan ?? 0;
                         const unrealized = b.unrealizedWan ?? b.profitWan;
@@ -3520,6 +3685,7 @@ export default function StockDetail({
                             className={`broker-row ${b.net >= 0 ? 'row-tint-red' : 'row-tint-green'} ${
                               isChecked ? 'row-broker-active' : ''
                             }`}
+                            style={isKeyBroker ? { boxShadow: 'inset 3px 0 0 #f59e0b' } : undefined}
                             onClick={() => toggleBrokerCheck(b.id)}
                             title={profitTooltip}
                           >
@@ -3529,6 +3695,22 @@ export default function StockDetail({
                             <td className="b-col-name">
                               <div className="b-name-wrapper">
                                 <span className="b-name-text">{b.name}</span>
+                                {isKeyBroker && (
+                                  <span
+                                    style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      padding: '1px 5px',
+                                      borderRadius: 4,
+                                      background: 'rgba(245, 158, 11, 0.22)',
+                                      color: '#fbbf24',
+                                      border: '1px solid rgba(245, 158, 11, 0.6)',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    🔑 關鍵分點
+                                  </span>
+                                )}
                                 {b.badgeLabel && (
                                   <span className={`tag-broker ${b.badgeClass}`} title={b.desc}>
                                     {b.badgeLabel}

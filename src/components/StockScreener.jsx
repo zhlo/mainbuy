@@ -1,5 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { computePeriodChipAnalysis, computeStockMomentum } from '../data/mockStocks';
+import {
+  computePeriodChipAnalysis,
+  computeStockMomentum,
+  KEY_BROKER_TRACKING_MAP,
+  KEY_BROKER_TRACKING_CODES
+} from '../data/mockStocks';
 import { useIsMobile } from '../hooks/useIsMobile';
 
 // 繪製迷你 K 棒 SVG
@@ -408,6 +413,12 @@ function checkMomentumMatch(stock, target, stage) {
 
 export const HOT_THEME_GROUPS = [
   {
+    id: 'key-brokers',
+    name: '🔑 關鍵分點追蹤清單',
+    codes: KEY_BROKER_TRACKING_CODES,
+    desc: '統一(1216)、義隆(2458)、國喬(1312)、鄉林(5531)、新日興(3376)、健喬(4114)、長興(1717)、鼎元(2426)、鈦昇(8027)、聯發科(2454)、松上(6156)、信錦(1582)、萬泰科(6190)、東聯(1710)、聯成(1313)'
+  },
+  {
     id: 'ai-servers',
     name: '🤖 AI伺服器代工',
     codes: ['2317', '2382', '3231', '2356', '2376', '6669'],
@@ -719,6 +730,8 @@ export default function StockScreener({
       list = list.filter(s => s.market === '上櫃');
     } else if (marketScope === 'PINNED') {
       list = list.filter(s => pinnedCodes.includes(s.code));
+    } else if (marketScope === 'KEY_BROKER') {
+      list = list.filter(s => KEY_BROKER_TRACKING_CODES.includes(s.code));
     } else if (marketScope === 'CACHED') {
       list = list.filter(s => s.isUserCached);
     }
@@ -1028,6 +1041,16 @@ export default function StockScreener({
       }
     },
     {
+      id: 'key-broker',
+      label: `🔑 關鍵分點 (${KEY_BROKER_TRACKING_CODES.length})`,
+      active: marketScope === 'KEY_BROKER',
+      apply: () => {
+        setMarketScope(prev => (prev === 'KEY_BROKER' ? 'ALL' : 'KEY_BROKER'));
+        setMomentumTarget('main');
+        setMomentumStage('ALL');
+      }
+    },
+    {
       id: 'day1-buy',
       label: `🔥 第1天轉買 (${stocks.filter(s => checkMomentumMatch(s, 'main', 'DAY1_BUY')).length})`,
       active: momentumTarget === 'main' && momentumStage === 'DAY1_BUY',
@@ -1296,6 +1319,22 @@ export default function StockScreener({
                           <div className="msc-name-line">
                             <strong className="msc-name">{stock.name}</strong>
                             <span className="msc-code">{stock.code}</span>
+                            {KEY_BROKER_TRACKING_MAP[stock.code] && (
+                              <span
+                                style={{
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: 6,
+                                  background: 'rgba(245, 158, 11, 0.18)',
+                                  color: '#fbbf24',
+                                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                                  whiteSpace: 'nowrap'
+                                }}
+                              >
+                                🔑 {KEY_BROKER_TRACKING_MAP[stock.code].broker}
+                              </span>
+                            )}
                           </div>
                           <div className="msc-sub-meta">
                             <span className="msc-industry">{stock.industry}</span>
@@ -1602,6 +1641,7 @@ export default function StockScreener({
                       {[
                         { id: 'ALL', label: `全部 (${stocks.length})` },
                         { id: 'PINNED', label: `⭐ 自選股 (${pinnedCodes.length})` },
+                        { id: 'KEY_BROKER', label: `🔑 關鍵分點 (${KEY_BROKER_TRACKING_CODES.length})` },
                         { id: 'LISTED', label: '台股上市' },
                         { id: 'OTC', label: '台股上櫃' },
                         { id: 'CACHED', label: `⚡ 已快取 (${cachedCount})` }
@@ -1856,6 +1896,7 @@ export default function StockScreener({
           >
             <option value="ALL">台股熱門選股池 ({stocks.length})</option>
             <option value="PINNED">⭐ 我的自選股 ({pinnedCodes.length})</option>
+            <option value="KEY_BROKER">🔑 關鍵分點追蹤 ({KEY_BROKER_TRACKING_CODES.length})</option>
             <option value="LISTED">台股上市</option>
             <option value="OTC">台股上櫃</option>
             <option value="CACHED">⚡ 曾搜尋快取股 ({cachedCount})</option>
@@ -1868,6 +1909,15 @@ export default function StockScreener({
             id="btn-quick-filter-watchlist"
           >
             ⭐ 自選股 ({pinnedCodes.length})
+          </button>
+
+          <button
+            className={`btn-watchlist-filter-pill ${marketScope === 'KEY_BROKER' ? 'active' : ''}`}
+            onClick={() => setMarketScope(prev => (prev === 'KEY_BROKER' ? 'ALL' : 'KEY_BROKER'))}
+            title={marketScope === 'KEY_BROKER' ? '切換回全部選股池' : '一鍵篩選：僅看 15 檔關鍵分點追蹤股'}
+            id="btn-quick-filter-key-broker"
+          >
+            🔑 關鍵分點 ({KEY_BROKER_TRACKING_CODES.length})
           </button>
 
           <button

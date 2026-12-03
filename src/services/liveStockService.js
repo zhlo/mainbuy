@@ -147,7 +147,21 @@ export const TW_STOCK_DIRECTORY = {
   '5274': { name: '信驊', market: '上櫃', industry: '電子上游-IC-設計' },
   '3443': { name: '創意', market: '上市', industry: '電子上游-IC-設計' },
   '6488': { name: '環球晶', market: '上櫃', industry: '電子上游-矽晶圓' },
-  '3105': { name: '穩懋', market: '上櫃', industry: '電子上游-PA砷化鎵' }
+  '3105': { name: '穩懋', market: '上櫃', industry: '電子上游-PA砷化鎵' },
+  '1216': { name: '統一', market: '上市', industry: '食品工業' },
+  '2458': { name: '義隆', market: '上市', industry: '半導體業' },
+  '1312': { name: '國喬', market: '上市', industry: '塑膠工業' },
+  '5531': { name: '鄉林', market: '上市', industry: '建材營造' },
+  '3376': { name: '新日興', market: '上市', industry: '電子零組件' },
+  '4114': { name: '健喬', market: '上櫃', industry: '生技醫療' },
+  '1717': { name: '長興', market: '上市', industry: '化學工業' },
+  '2426': { name: '鼎元', market: '上市', industry: '光電業' },
+  '8027': { name: '鈦昇', market: '上櫃', industry: '電機機械' },
+  '6156': { name: '松上', market: '上櫃', industry: '電子零組件' },
+  '1582': { name: '信錦', market: '上市', industry: '電子零組件' },
+  '6190': { name: '萬泰科', market: '上櫃', industry: '通信網路' },
+  '1710': { name: '東聯', market: '上市', industry: '化學工業' },
+  '1313': { name: '聯成', market: '上市', industry: '塑膠工業' }
 };
 
 let cachedTwStockInfoMap = null;
