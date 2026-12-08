@@ -4,7 +4,8 @@ import {
   BROKER_LIST,
   KEY_BROKER_TRACKING_MAP,
   KEY_BROKER_TRACKING_CODES,
-  isStockKeyBroker
+  isStockKeyBroker,
+  detectSmartMoneyKeyBrokers
 } from '../data/mockStocks';
 import {
   fetchSingleBrokerHistoryFromPortal,
@@ -443,6 +444,15 @@ export default function StockDetail({
     if (!stockKeyBrokerInfo || !chipAnalysis?.allBrokers) return null;
     return chipAnalysis.allBrokers.find(b => isStockKeyBroker(stock.code, b.name)) || null;
   }, [stockKeyBrokerInfo, chipAnalysis, stock.code]);
+
+  // 系統自動偵測：60 日實戰「低檔/大跌買、高檔/大漲賣」波段神準關鍵分點
+  const smartMoneyDetection = useMemo(() => {
+    if (isMarketIndex) return { byId: {}, topList: [] };
+    return detectSmartMoneyKeyBrokers(activeStock, dynamicBrokerHistories);
+  }, [isMarketIndex, activeStock, dynamicBrokerHistories]);
+
+  // 自營商副圖切換模式：'hedge' (權證避險) | 'all' (自營合計) | 'prop' (自營自行)
+  const [dealerSubMode, setDealerSubMode] = useState('hedge');
 
   // 當使用者點選某個真實分點時，若該分點含有 zco0Path 且尚未抓取 60 日真實逐日歷史，背景自動向券商網站抓取
   useEffect(() => {
@@ -908,6 +918,7 @@ export default function StockDetail({
       ]
     : [
         { id: 'broker', label: '分點進出' },
+        { id: 'warrantHedge', label: '⚡ 權證避險' },
         { id: 'main', label: '主力法人' },
         { id: 'foreign', label: '外資' },
         { id: 'trust', label: '投信' },
@@ -1442,6 +1453,35 @@ export default function StockDetail({
                     chartHeight={102}
                   />
                 </div>
+              ) : mobileSubchartTab === 'warrantHedge' && !isMarketIndex ? (
+                <div className="mobile-subchart-body">
+                  <div className="mobile-subchart-meta">
+                    <span className="msm-title">⚡ 權證買賣 → 自營商避險</span>
+                    <span className={(hoveredDay.dealerHedgeNet ?? 0) >= 0 ? 'val-up' : 'val-down'}>
+                      避險 <strong>{fmtSignedNum(hoveredDay.dealerHedgeNet)} 張</strong>
+                      {hoveredDay.dealerHedgeNet !== null && hoveredDay.dealerHedgeNet !== undefined && (
+                        <> ({Math.round(hoveredDay.dealerHedgeNet * (hoveredDay.close || 0) * 0.1) >= 0 ? '+' : ''}
+                        {Math.round(hoveredDay.dealerHedgeNet * (hoveredDay.close || 0) * 0.1).toLocaleString()}萬)</>
+                      )}
+                    </span>
+                    <span>
+                      買 <strong>{hoveredDay.dealerHedgeBuy?.toLocaleString() ?? '--'}</strong> / 賣{' '}
+                      <strong>{hoveredDay.dealerHedgeSell?.toLocaleString() ?? '--'}</strong>｜自行{' '}
+                      <strong className={(hoveredDay.dealerPropNet ?? 0) >= 0 ? 'val-up' : 'val-down'}>
+                        {fmtSignedNum(hoveredDay.dealerPropNet)}
+                      </strong>
+                    </span>
+                  </div>
+                  <SubIndicatorChart
+                    data={visibleKline}
+                    hoverIdx={localHoverIdx}
+                    onHoverIdx={idx => setHoverIdx(visibleStartGlobalIdx + idx)}
+                    barKey="dealerHedgeNet"
+                    lineKey="cumDealerHedge"
+                    lineColor="#f59e0b"
+                    chartHeight={102}
+                  />
+                </div>
               ) : (
                 /* 預設：主力法人合計買賣超 */
                 <div className="mobile-subchart-body">
@@ -1637,6 +1677,49 @@ export default function StockDetail({
                   </div>
                 )}
 
+                {/* 🎯 系統自動偵測：60 日低買高賣關鍵分點 */}
+                {smartMoneyDetection.topList.length > 0 && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      marginBottom: 8,
+                      borderRadius: 10,
+                      background: 'rgba(139, 92, 246, 0.14)',
+                      border: '1px solid rgba(167, 139, 250, 0.45)',
+                      fontSize: '12.5px'
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: '#c4b5fd', marginBottom: 6 }}>
+                      🎯 低買高賣關鍵分點（60日真實波段實測，點選直接看進出）
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {smartMoneyDetection.topList.slice(0, 4).map(sb => {
+                        const isLocked = selectedBrokerIds.includes(sb.id);
+                        return (
+                          <button
+                            key={sb.id}
+                            type="button"
+                            onClick={() => handleMobileBrokerTap(sb.id)}
+                            title={sb.summary}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 8,
+                              border: '1px solid rgba(167, 139, 250, 0.65)',
+                              background: isLocked ? '#8b5cf6' : 'rgba(15, 23, 42, 0.7)',
+                              color: isLocked ? '#fff' : '#e9d5ff',
+                              fontWeight: 700,
+                              fontSize: '12px',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {sb.badgeText} {sb.name} (+{sb.spreadPct}%)
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* 買賣超前 15 名單欄大字頁籤切換：[🔴 買超前15名] vs [🟢 賣超前15名] */}
                 <div className="mobile-buy-sell-tabs" role="tablist" aria-label="買賣超前15名切換">
                   <button
@@ -1679,6 +1762,7 @@ export default function StockDetail({
                     {activeMobileBrokerList.slice(0, 15).map((b, idx) => {
                       const isChecked = selectedBrokerIds.includes(b.id);
                       const isKeyBroker = isStockKeyBroker(stock.code, b.name);
+                      const smartInfo = smartMoneyDetection.byId[b.id];
                       return (
                         <div
                           key={b.id}
@@ -1691,7 +1775,12 @@ export default function StockDetail({
                                   borderColor: 'rgba(245, 158, 11, 0.75)',
                                   boxShadow: 'inset 3px 0 0 #f59e0b'
                                 }
-                              : undefined
+                              : smartInfo
+                                ? {
+                                    borderColor: 'rgba(167, 139, 250, 0.7)',
+                                    boxShadow: 'inset 3px 0 0 #8b5cf6'
+                                  }
+                                : undefined
                           }
                           onClick={() => handleMobileBrokerTap(b.id)}
                           id={`mobile-broker-row-${idx + 1}`}
@@ -1713,6 +1802,22 @@ export default function StockDetail({
                                   }}
                                 >
                                   🔑 關鍵分點
+                                </span>
+                              )}
+                              {smartInfo && (
+                                <span
+                                  title={smartInfo.summary}
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: 6,
+                                    background: 'rgba(139, 92, 246, 0.22)',
+                                    color: '#c4b5fd',
+                                    border: '1px solid rgba(167, 139, 250, 0.65)'
+                                  }}
+                                >
+                                  {smartInfo.badgeText} +{smartInfo.spreadPct}%
                                 </span>
                               )}
                               {b.badgeLabel && (
@@ -2547,29 +2652,101 @@ export default function StockDetail({
                   />
                 </div>
 
-                {/* 4. 自營商(避險) */}
+                {/* 4. 權證避險 / 自營商（支援切換 權證避險 / 自營合計 / 自營自行） */}
                 {subchartPreset >= 4 && (
                   <div className="subchart-panel">
                     <div className="subchart-header">
-                      <span className="subchart-badge">自營商(含避險)</span>
-                      <span className="subchart-stat">
-                        — 累計({unitLabel}) <strong>{hoveredDay.cumDealer?.toLocaleString() ?? '--'}</strong>
-                      </span>
-                      {hoveredDay.dealerNet === null || hoveredDay.dealerNet === undefined ? (
-                        <span className="pending-chip-badge">⏳ 盤後籌碼待公布 (留空)</span>
+                      {!isMarketIndex ? (
+                        <div className="subchart-focus-toggle">
+                          <button
+                            type="button"
+                            className={`btn-focus-tab ${dealerSubMode === 'hedge' ? 'active' : ''}`}
+                            onClick={() => setDealerSubMode('hedge')}
+                            title="投資人大買權證→自營商須買股避險；大賣權證→自營商須賣股避險"
+                          >
+                            ⚡ 權證避險(自營避險)
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn-focus-tab ${dealerSubMode === 'all' ? 'active' : ''}`}
+                            onClick={() => setDealerSubMode('all')}
+                          >
+                            自營合計
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn-focus-tab ${dealerSubMode === 'prop' ? 'active' : ''}`}
+                            onClick={() => setDealerSubMode('prop')}
+                          >
+                            自營自行
+                          </button>
+                        </div>
                       ) : (
-                        <span className={`subchart-stat ${hoveredDay.dealerNet >= 0 ? 'val-up' : 'val-down'}`}>
-                          ▮ 買賣超({unitLabel}) <strong>{hoveredDay.dealerNet.toLocaleString()}</strong>
-                        </span>
+                        <span className="subchart-badge">自營商(含避險)</span>
+                      )}
+
+                      {!isMarketIndex && dealerSubMode === 'hedge' ? (
+                        hoveredDay.dealerHedgeNet === null || hoveredDay.dealerHedgeNet === undefined ? (
+                          <span className="pending-chip-badge">⏳ 盤後避險籌碼待公布</span>
+                        ) : (
+                          <>
+                            <span className={`subchart-stat ${hoveredDay.dealerHedgeNet >= 0 ? 'val-up' : 'val-down'}`}>
+                              ▮ 避險買賣超 <strong>{fmtSignedNum(hoveredDay.dealerHedgeNet)} 張</strong>
+                              {' '}({Math.round(hoveredDay.dealerHedgeNet * (hoveredDay.close || 0) * 0.1) >= 0 ? '+' : ''}
+                              {Math.round(hoveredDay.dealerHedgeNet * (hoveredDay.close || 0) * 0.1).toLocaleString()}萬)
+                            </span>
+                            <span className="subchart-stat">
+                              買 <strong>{hoveredDay.dealerHedgeBuy?.toLocaleString() ?? '--'}</strong> / 賣{' '}
+                              <strong>{hoveredDay.dealerHedgeSell?.toLocaleString() ?? '--'}</strong>
+                            </span>
+                            <span className="subchart-stat">
+                              — 累計 <strong>{hoveredDay.cumDealerHedge?.toLocaleString() ?? '--'}</strong>
+                            </span>
+                          </>
+                        )
+                      ) : !isMarketIndex && dealerSubMode === 'prop' ? (
+                        <>
+                          <span className="subchart-stat">
+                            — 累計({unitLabel}) <strong>{hoveredDay.cumDealerProp?.toLocaleString() ?? '--'}</strong>
+                          </span>
+                          <span className={`subchart-stat ${(hoveredDay.dealerPropNet ?? 0) >= 0 ? 'val-up' : 'val-down'}`}>
+                            ▮ 自營自行({unitLabel}) <strong>{fmtSignedNum(hoveredDay.dealerPropNet)}</strong>
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="subchart-stat">
+                            — 累計({unitLabel}) <strong>{hoveredDay.cumDealer?.toLocaleString() ?? '--'}</strong>
+                          </span>
+                          {hoveredDay.dealerNet === null || hoveredDay.dealerNet === undefined ? (
+                            <span className="pending-chip-badge">⏳ 盤後籌碼待公布 (留空)</span>
+                          ) : (
+                            <span className={`subchart-stat ${hoveredDay.dealerNet >= 0 ? 'val-up' : 'val-down'}`}>
+                              ▮ 買賣超({unitLabel}) <strong>{hoveredDay.dealerNet.toLocaleString()}</strong>
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                     <SubIndicatorChart
                       data={visibleKline}
                       hoverIdx={localHoverIdx}
                       onHoverIdx={idx => setHoverIdx(visibleStartGlobalIdx + idx)}
-                      barKey="dealerNet"
-                      lineKey="cumDealer"
-                      lineColor="#ca8a04"
+                      barKey={
+                        !isMarketIndex && dealerSubMode === 'hedge'
+                          ? 'dealerHedgeNet'
+                          : !isMarketIndex && dealerSubMode === 'prop'
+                            ? 'dealerPropNet'
+                            : 'dealerNet'
+                      }
+                      lineKey={
+                        !isMarketIndex && dealerSubMode === 'hedge'
+                          ? 'cumDealerHedge'
+                          : !isMarketIndex && dealerSubMode === 'prop'
+                            ? 'cumDealerProp'
+                            : 'cumDealer'
+                      }
+                      lineColor={!isMarketIndex && dealerSubMode === 'hedge' ? '#f59e0b' : '#ca8a04'}
                     />
                   </div>
                 )}
@@ -3288,6 +3465,22 @@ export default function StockDetail({
                     <span className="m-label">區間周轉率</span>
                     <span className="m-val">{chipAnalysis.turnoverPct} %</span>
                   </div>
+                  {!isMarketIndex && (
+                    <div
+                      className="metric-row"
+                      title={`自營商權證避險：買 ${(stock.dealerHedgeBuy || 0).toLocaleString()} 張 / 賣 ${(stock.dealerHedgeSell || 0).toLocaleString()} 張｜近5日累計 ${(stock.dealerHedge5 || 0) >= 0 ? `+${stock.dealerHedge5 || 0}` : stock.dealerHedge5} 張｜自營自行 ${(stock.dealerPropNet || 0) >= 0 ? `+${stock.dealerPropNet || 0}` : stock.dealerPropNet} 張`}
+                    >
+                      <span className="m-label">⚡ 權證避險(自營)</span>
+                      <span
+                        className={`m-val ${(stock.dealerHedgeNet || 0) >= 0 ? 'val-up' : 'val-down'}`}
+                      >
+                        {(stock.dealerHedgeNet || 0) > 0
+                          ? `+${stock.dealerHedgeNet.toLocaleString()}`
+                          : (stock.dealerHedgeNet || 0).toLocaleString()}{' '}
+                        張 ({(stock.dealerHedgeAmtWan || 0) > 0 ? `+${stock.dealerHedgeAmtWan.toLocaleString()}` : (stock.dealerHedgeAmtWan || 0).toLocaleString()}萬)
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* 主力動向大看板 */}
@@ -3414,6 +3607,51 @@ export default function StockDetail({
                 </div>
               )}
 
+              {/* 🎯 系統自動偵測：60 日低買高賣關鍵分點（電腦版） */}
+              {smartMoneyDetection.topList.length > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 6,
+                    padding: '6px 10px',
+                    marginBottom: 6,
+                    borderRadius: 6,
+                    background: 'rgba(139, 92, 246, 0.14)',
+                    border: '1px solid rgba(167, 139, 250, 0.45)',
+                    fontSize: '12px'
+                  }}
+                >
+                  <strong style={{ color: '#c4b5fd', marginRight: 2 }}>
+                    🎯 低買高賣關鍵分點 (60日實測)：
+                  </strong>
+                  {smartMoneyDetection.topList.slice(0, 4).map(sb => {
+                    const isLocked = selectedBrokerIds.includes(sb.id);
+                    return (
+                      <button
+                        key={sb.id}
+                        type="button"
+                        onClick={() => toggleBrokerCheck(sb.id)}
+                        title={sb.summary}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(167, 139, 250, 0.65)',
+                          background: isLocked ? '#8b5cf6' : 'rgba(15, 23, 42, 0.7)',
+                          color: isLocked ? '#fff' : '#e9d5ff',
+                          fontWeight: 700,
+                          fontSize: '11.5px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {sb.badgeText} {sb.name} (+{sb.spreadPct}%)
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* 券商分點區間買賣超雙區塊（緊鄰上下排版，支援獨立捲軸瀏覽15家券商） */}
               <div className="broker-tables-split-container">
                 {/* 上半部券商分點表 */}
@@ -3520,17 +3758,24 @@ export default function StockDetail({
                       ) : upperBrokerList.map(b => {
                         const isChecked = selectedBrokerIds.includes(b.id);
                         const isKeyBroker = isStockKeyBroker(stock.code, b.name);
+                        const smartInfo = smartMoneyDetection.byId[b.id];
                         const matched = b.matchedLots ?? Math.min(b.buy, b.sell);
                         const realized = b.realizedWan ?? 0;
                         const unrealized = b.unrealizedWan ?? b.profitWan;
-                        const profitTooltip = `【${b.name} (${b.badgeLabel || b.type || '主力分點'}) 區間損益與交易特徵 (結算價 ${chipAnalysis.reportClosePrice} 元)】\n• 分類特徵：${b.desc || '常規主力分點'}\n• 當沖沖銷率：${b.scalpRate ?? 0}%｜留倉率：${b.holdRate ?? 0}%\n• 當沖沖銷 ${matched} 張 × (賣均 ${b.avgSell} - 買均 ${b.avgBuy}) = ${realized >= 0 ? '+' : ''}${realized} 萬\n• 留倉部位 ${b.net >= 0 ? '+' : ''}${b.net} 張 × (收盤 ${chipAnalysis.reportClosePrice} - 成本 ${b.net >= 0 ? b.avgBuy : b.avgSell}) = ${unrealized >= 0 ? '+' : ''}${unrealized} 萬\n• 合計總損益 = ${b.profitWan >= 0 ? '+' : ''}${b.profitWan} 萬`;
+                        const profitTooltip = `${smartInfo ? `【${smartInfo.badgeText} 60日實測】${smartInfo.summary}\n` : ''}【${b.name} (${b.badgeLabel || b.type || '主力分點'}) 區間損益與交易特徵 (結算價 ${chipAnalysis.reportClosePrice} 元)】\n• 分類特徵：${b.desc || '常規主力分點'}\n• 當沖沖銷率：${b.scalpRate ?? 0}%｜留倉率：${b.holdRate ?? 0}%\n• 當沖沖銷 ${matched} 張 × (賣均 ${b.avgSell} - 買均 ${b.avgBuy}) = ${realized >= 0 ? '+' : ''}${realized} 萬\n• 留倉部位 ${b.net >= 0 ? '+' : ''}${b.net} 張 × (收盤 ${chipAnalysis.reportClosePrice} - 成本 ${b.net >= 0 ? b.avgBuy : b.avgSell}) = ${unrealized >= 0 ? '+' : ''}${unrealized} 萬\n• 合計總損益 = ${b.profitWan >= 0 ? '+' : ''}${b.profitWan} 萬`;
                         return (
                           <tr
                             key={b.id}
                             className={`broker-row ${b.net >= 0 ? 'row-tint-red' : 'row-tint-green'} ${
                               isChecked ? 'row-broker-active' : ''
                             }`}
-                            style={isKeyBroker ? { boxShadow: 'inset 3px 0 0 #f59e0b' } : undefined}
+                            style={
+                              isKeyBroker
+                                ? { boxShadow: 'inset 3px 0 0 #f59e0b' }
+                                : smartInfo
+                                  ? { boxShadow: 'inset 3px 0 0 #8b5cf6' }
+                                  : undefined
+                            }
                             onClick={() => toggleBrokerCheck(b.id)}
                             title={profitTooltip}
                           >
@@ -3554,6 +3799,23 @@ export default function StockDetail({
                                     }}
                                   >
                                     🔑 關鍵分點
+                                  </span>
+                                )}
+                                {smartInfo && (
+                                  <span
+                                    title={smartInfo.summary}
+                                    style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      padding: '1px 5px',
+                                      borderRadius: 4,
+                                      background: 'rgba(139, 92, 246, 0.22)',
+                                      color: '#c4b5fd',
+                                      border: '1px solid rgba(167, 139, 250, 0.65)',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    {smartInfo.badgeText}
                                   </span>
                                 )}
                                 {b.badgeLabel && (
@@ -3675,17 +3937,24 @@ export default function StockDetail({
                       ) : lowerBrokerList.map(b => {
                         const isChecked = selectedBrokerIds.includes(b.id);
                         const isKeyBroker = isStockKeyBroker(stock.code, b.name);
+                        const smartInfo = smartMoneyDetection.byId[b.id];
                         const matched = b.matchedLots ?? Math.min(b.buy, b.sell);
                         const realized = b.realizedWan ?? 0;
                         const unrealized = b.unrealizedWan ?? b.profitWan;
-                        const profitTooltip = `【${b.name} (${b.badgeLabel || b.type || '主力分點'}) 區間損益與交易特徵 (結算價 ${chipAnalysis.reportClosePrice} 元)】\n• 分類特徵：${b.desc || '常規主力分點'}\n• 當沖沖銷率：${b.scalpRate ?? 0}%｜留倉率：${b.holdRate ?? 0}%\n• 當沖沖銷 ${matched} 張 × (賣均 ${b.avgSell} - 買均 ${b.avgBuy}) = ${realized >= 0 ? '+' : ''}${realized} 萬\n• 留倉部位 ${b.net >= 0 ? '+' : ''}${b.net} 張 × (賣均 ${b.avgSell || chipAnalysis.reportClosePrice} - 收盤 ${chipAnalysis.reportClosePrice}) = ${unrealized >= 0 ? '+' : ''}${unrealized} 萬\n• 合計總損益 = ${b.profitWan >= 0 ? '+' : ''}${b.profitWan} 萬`;
+                        const profitTooltip = `${smartInfo ? `【${smartInfo.badgeText} 60日實測】${smartInfo.summary}\n` : ''}【${b.name} (${b.badgeLabel || b.type || '主力分點'}) 區間損益與交易特徵 (結算價 ${chipAnalysis.reportClosePrice} 元)】\n• 分類特徵：${b.desc || '常規主力分點'}\n• 當沖沖銷率：${b.scalpRate ?? 0}%｜留倉率：${b.holdRate ?? 0}%\n• 當沖沖銷 ${matched} 張 × (賣均 ${b.avgSell} - 買均 ${b.avgBuy}) = ${realized >= 0 ? '+' : ''}${realized} 萬\n• 留倉部位 ${b.net >= 0 ? '+' : ''}${b.net} 張 × (賣均 ${b.avgSell || chipAnalysis.reportClosePrice} - 收盤 ${chipAnalysis.reportClosePrice}) = ${unrealized >= 0 ? '+' : ''}${unrealized} 萬\n• 合計總損益 = ${b.profitWan >= 0 ? '+' : ''}${b.profitWan} 萬`;
                         return (
                           <tr
                             key={b.id}
                             className={`broker-row ${b.net >= 0 ? 'row-tint-red' : 'row-tint-green'} ${
                               isChecked ? 'row-broker-active' : ''
                             }`}
-                            style={isKeyBroker ? { boxShadow: 'inset 3px 0 0 #f59e0b' } : undefined}
+                            style={
+                              isKeyBroker
+                                ? { boxShadow: 'inset 3px 0 0 #f59e0b' }
+                                : smartInfo
+                                  ? { boxShadow: 'inset 3px 0 0 #8b5cf6' }
+                                  : undefined
+                            }
                             onClick={() => toggleBrokerCheck(b.id)}
                             title={profitTooltip}
                           >
@@ -3709,6 +3978,23 @@ export default function StockDetail({
                                     }}
                                   >
                                     🔑 關鍵分點
+                                  </span>
+                                )}
+                                {smartInfo && (
+                                  <span
+                                    title={smartInfo.summary}
+                                    style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      padding: '1px 5px',
+                                      borderRadius: 4,
+                                      background: 'rgba(139, 92, 246, 0.22)',
+                                      color: '#c4b5fd',
+                                      border: '1px solid rgba(167, 139, 250, 0.65)',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    {smartInfo.badgeText}
                                   </span>
                                 )}
                                 {b.badgeLabel && (

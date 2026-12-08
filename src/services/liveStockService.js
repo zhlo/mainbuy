@@ -1390,7 +1390,11 @@ export async function fetchOfficialStockData(
         instByDate[dashDate] = {
           foreign: Number(d.foreignNet) || 0,
           trust: Number(d.trustNet) || 0,
-          dealer: Number(d.dealerNet) || 0
+          dealer: Number(d.dealerNet) || 0,
+          dealerProp: d.dealerPropNet !== undefined && d.dealerPropNet !== null ? Number(d.dealerPropNet) : null,
+          dealerHedgeBuy: d.dealerHedgeBuy !== undefined && d.dealerHedgeBuy !== null ? Number(d.dealerHedgeBuy) : null,
+          dealerHedgeSell: d.dealerHedgeSell !== undefined && d.dealerHedgeSell !== null ? Number(d.dealerHedgeSell) : null,
+          dealerHedge: d.dealerHedgeNet !== undefined && d.dealerHedgeNet !== null ? Number(d.dealerHedgeNet) : null
         };
       }
     });
@@ -1398,21 +1402,44 @@ export async function fetchOfficialStockData(
   const finmindInstByDate = {};
   instRows.forEach(r => {
     if (!finmindInstByDate[r.date]) {
-      finmindInstByDate[r.date] = { foreign: 0, trust: 0, dealer: 0 };
+      finmindInstByDate[r.date] = {
+        foreign: 0,
+        trust: 0,
+        dealer: 0,
+        dealerProp: 0,
+        dealerHedgeBuy: 0,
+        dealerHedgeSell: 0,
+        dealerHedge: 0
+      };
     }
+    const buyLots = Math.round((Number(r.buy) || 0) / 1000);
+    const sellLots = Math.round((Number(r.sell) || 0) / 1000);
     const netLots = Math.round(((Number(r.buy) || 0) - (Number(r.sell) || 0)) / 1000);
     if (r.name === 'Foreign_Investor' || r.name === 'Foreign_Dealer_Self') {
       finmindInstByDate[r.date].foreign += netLots;
     } else if (r.name === 'Investment_Trust') {
       finmindInstByDate[r.date].trust += netLots;
+    } else if (r.name === 'Dealer_Hedging') {
+      finmindInstByDate[r.date].dealer += netLots;
+      finmindInstByDate[r.date].dealerHedgeBuy += buyLots;
+      finmindInstByDate[r.date].dealerHedgeSell += sellLots;
+      finmindInstByDate[r.date].dealerHedge += netLots;
+    } else if (r.name === 'Dealer_self') {
+      finmindInstByDate[r.date].dealer += netLots;
+      finmindInstByDate[r.date].dealerProp += netLots;
     } else if (r.name?.startsWith('Dealer')) {
       finmindInstByDate[r.date].dealer += netLots;
     }
   });
   Object.entries(finmindInstByDate).forEach(([dt, rec]) => {
-    // 僅在該日尚未有更精準官方證交所/櫃買資料時，使用 FinMind 歷史法人補齊更早期區間
+    // 僅在該日尚未有更精準官方證交所/櫃買資料時，使用 FinMind 歷史法人補齊更早期區間；若已有資料但缺避險明細則補入避險明細
     if (!instByDate[dt]) {
       instByDate[dt] = rec;
+    } else if (instByDate[dt].dealerHedge === null || instByDate[dt].dealerHedge === undefined) {
+      instByDate[dt].dealerProp = rec.dealerProp;
+      instByDate[dt].dealerHedgeBuy = rec.dealerHedgeBuy;
+      instByDate[dt].dealerHedgeSell = rec.dealerHedgeSell;
+      instByDate[dt].dealerHedge = rec.dealerHedge;
     }
   });
 
@@ -1477,6 +1504,8 @@ export async function fetchOfficialStockData(
   let foreignHoldPct = Number(((foreignHold / capitalShares) * 100).toFixed(2));
   let trustHold = Math.round(capitalShares * ((fallbackStock?.trustPct || 5) / 100));
   let cumDealer = 0;
+  let cumDealerHedge = 0;
+  let cumDealerProp = 0;
   let cumRetailNet = 0;
   let lastValidMarginBal = fallbackStock?.kline?.[0]?.marginBal || 2500;
   let lastValidShortBal = fallbackStock?.kline?.[0]?.shortBal || 300;
@@ -1515,6 +1544,13 @@ export async function fetchOfficialStockData(
     const foreignNet = hasInst ? inst.foreign : null;
     const trustNet = hasInst ? inst.trust : null;
     const dealerNet = hasInst ? inst.dealer : null;
+    const dealerPropNet = hasInst && inst.dealerProp !== null && inst.dealerProp !== undefined ? inst.dealerProp : null;
+    const dealerHedgeBuy =
+      hasInst && inst.dealerHedgeBuy !== null && inst.dealerHedgeBuy !== undefined ? inst.dealerHedgeBuy : null;
+    const dealerHedgeSell =
+      hasInst && inst.dealerHedgeSell !== null && inst.dealerHedgeSell !== undefined ? inst.dealerHedgeSell : null;
+    const dealerHedgeNet =
+      hasInst && inst.dealerHedge !== null && inst.dealerHedge !== undefined ? inst.dealerHedge : null;
     // 若當日盤後三大法人與分點尚未公布，設為 null (在副圖中留空，不填 0)
     const mainNet = hasInst ? Math.round(foreignNet + trustNet + dealerNet) : null;
 
@@ -1536,6 +1572,12 @@ export async function fetchOfficialStockData(
     }
     if (dealerNet !== null) {
       cumDealer += dealerNet;
+    }
+    if (dealerHedgeNet !== null) {
+      cumDealerHedge += dealerHedgeNet;
+    }
+    if (dealerPropNet !== null) {
+      cumDealerProp += dealerPropNet;
     }
 
     const mg = marginByDate[dateStr];
@@ -1577,6 +1619,12 @@ export async function fetchOfficialStockData(
       trustHoldPct: Number(((trustHold / capitalShares) * 100).toFixed(2)),
       dealerNet,
       cumDealer,
+      dealerPropNet,
+      cumDealerProp,
+      dealerHedgeBuy,
+      dealerHedgeSell,
+      dealerHedgeNet,
+      cumDealerHedge,
       retailNet,
       cumRetailNet,
       shortDiff,
@@ -1739,7 +1787,24 @@ export async function fetchOfficialStockData(
     outCount: lastDay.change >= 0 ? 1 : 0,
     outVol: lastDay.change >= 0 ? Math.max(15, Math.round(lastDay.volume * 0.04)) : 0,
     volume: lastDay.volume,
-    warrantAmt: fallbackStock?.warrantAmt || Math.round(lastDay.volume * 0.45),
+    warrantAmt:
+      lastChipDay.dealerHedgeBuy !== null && lastChipDay.dealerHedgeBuy !== undefined
+        ? Math.round(
+            ((lastChipDay.dealerHedgeBuy || 0) + (lastChipDay.dealerHedgeSell || 0)) *
+              (lastChipDay.close || lastDay.close || 0) *
+              0.1
+          )
+        : fallbackStock?.warrantAmt || 0,
+    dealerPropNet: lastChipDay.dealerPropNet ?? fallbackStock?.dealerPropNet ?? 0,
+    dealerHedgeBuy: lastChipDay.dealerHedgeBuy ?? fallbackStock?.dealerHedgeBuy ?? 0,
+    dealerHedgeSell: lastChipDay.dealerHedgeSell ?? fallbackStock?.dealerHedgeSell ?? 0,
+    dealerHedgeNet: lastChipDay.dealerHedgeNet ?? fallbackStock?.dealerHedgeNet ?? 0,
+    dealerHedge5: lastChip5.reduce((s, d) => s + (d.dealerHedgeNet || 0), 0),
+    dealerHedgeAmtWan: Math.round(
+      (lastChipDay.dealerHedgeNet ?? fallbackStock?.dealerHedgeNet ?? 0) *
+        (lastChipDay.close || lastDay.close || 0) *
+        0.1
+    ),
     monthSlope,
     upperSlope,
     lowerSlope,

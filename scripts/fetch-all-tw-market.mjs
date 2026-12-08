@@ -232,7 +232,11 @@ async function fetchTwseInstDay(compactDate) {
     const foreign = Math.round(((parseNum(r[4]) || 0) + (parseNum(r[7]) || 0)) / 1000);
     const trust = Math.round((parseNum(r[10]) || 0) / 1000);
     const dealer = Math.round((parseNum(r[11]) || 0) / 1000);
-    map.set(code, { foreign, trust, dealer });
+    const dealerProp = Math.round((parseNum(r[14]) || 0) / 1000);
+    const dealerHedgeBuy = Math.round((parseNum(r[15]) || 0) / 1000);
+    const dealerHedgeSell = Math.round((parseNum(r[16]) || 0) / 1000);
+    const dealerHedge = Math.round((parseNum(r[17]) || 0) / 1000);
+    map.set(code, { foreign, trust, dealer, dealerProp, dealerHedgeBuy, dealerHedgeSell, dealerHedge });
   }
   return map;
 }
@@ -255,8 +259,12 @@ async function fetchTpexInstDay(compactDate) {
     if (!/^\d{4}$/.test(code)) continue;
     const foreign = Math.round((parseNum(r[10]) || 0) / 1000);
     const trust = Math.round((parseNum(r[13]) || 0) / 1000);
+    const dealerProp = Math.round((parseNum(r[16]) || 0) / 1000);
+    const dealerHedgeBuy = Math.round((parseNum(r[17]) || 0) / 1000);
+    const dealerHedgeSell = Math.round((parseNum(r[18]) || 0) / 1000);
+    const dealerHedge = Math.round((parseNum(r[19]) || 0) / 1000);
     const dealer = Math.round((parseNum(r[22]) || 0) / 1000);
-    map.set(code, { foreign, trust, dealer });
+    map.set(code, { foreign, trust, dealer, dealerProp, dealerHedgeBuy, dealerHedgeSell, dealerHedge });
   }
   return map;
 }
@@ -411,6 +419,10 @@ async function main() {
       const foreignNet = isMarketPublished ? (inst ? inst.foreign : 0) : null;
       const trustNet = isMarketPublished ? (inst ? inst.trust : 0) : null;
       const dealerNet = isMarketPublished ? (inst ? inst.dealer : 0) : null;
+      const dealerPropNet = isMarketPublished ? (inst ? inst.dealerProp || 0 : 0) : null;
+      const dealerHedgeBuy = isMarketPublished ? (inst ? inst.dealerHedgeBuy || 0 : 0) : null;
+      const dealerHedgeSell = isMarketPublished ? (inst ? inst.dealerHedgeSell || 0 : 0) : null;
+      const dealerHedgeNet = isMarketPublished ? (inst ? inst.dealerHedge || 0 : 0) : null;
       // 非精選深度股之全市場選股池，以官方三大法人淨買賣超合計作為主力籌碼基準；若 14:15 尚未公布法人則留空 (null)
       const mainNet = isMarketPublished ? foreignNet + trustNet + dealerNet : null;
 
@@ -427,6 +439,10 @@ async function main() {
         foreignNet,
         trustNet,
         dealerNet,
+        dealerPropNet,
+        dealerHedgeBuy,
+        dealerHedgeSell,
+        dealerHedgeNet,
         mainNet,
         chipPending: !isMarketPublished
       });
@@ -497,6 +513,17 @@ async function main() {
     const trustPct = Math.round(((lastChipBar.trustNet || 0) / vol1) * 100);
     const dealerPct = Math.round(((lastChipBar.dealerNet || 0) / vol1) * 100);
 
+    // 真實官方自營商權證避險部位（買進/賣出/買賣超張數與估算萬元）
+    const dealerHedgeBuy = lastChipBar.dealerHedgeBuy || 0;
+    const dealerHedgeSell = lastChipBar.dealerHedgeSell || 0;
+    const dealerHedgeNet = lastChipBar.dealerHedgeNet || 0;
+    const dealerPropNet = lastChipBar.dealerPropNet || 0;
+    const dealerHedge5 = lastChip5.reduce((s, d) => s + (d.dealerHedgeNet || 0), 0);
+    const dealerHedgeAmtWan = Math.round(dealerHedgeNet * (lastChipBar.close || lastBar.close || 0) * 0.1);
+    const warrantAmt = Math.round(
+      (dealerHedgeBuy + dealerHedgeSell) * (lastChipBar.close || lastBar.close || 0) * 0.1
+    );
+
     const foreignConsec = calcConsecutiveDays(lastChip10.map(d => d.foreignNet || 0));
     const trustConsec = calcConsecutiveDays(lastChip10.map(d => d.trustNet || 0));
     const mainConsec = calcConsecutiveDays(lastChip10.map(d => d.mainNet || 0));
@@ -522,6 +549,10 @@ async function main() {
       foreignNet: d.foreignNet,
       trustNet: d.trustNet,
       dealerNet: d.dealerNet,
+      dealerPropNet: d.dealerPropNet,
+      dealerHedgeBuy: d.dealerHedgeBuy,
+      dealerHedgeSell: d.dealerHedgeSell,
+      dealerHedgeNet: d.dealerHedgeNet,
       mainNet: d.mainNet,
       chipPending: d.chipPending
     }));
@@ -551,6 +582,13 @@ async function main() {
       foreignPct,
       trustPct,
       dealerPct,
+      dealerPropNet,
+      dealerHedgeBuy,
+      dealerHedgeSell,
+      dealerHedgeNet,
+      dealerHedge5,
+      dealerHedgeAmtWan,
+      warrantAmt,
       foreignConsec,
       trustConsec,
       pe: Number((val.pe || latestQ.pe || 0).toFixed(2)),

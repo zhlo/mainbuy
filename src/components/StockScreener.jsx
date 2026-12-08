@@ -732,6 +732,10 @@ export default function StockScreener({
       list = list.filter(s => pinnedCodes.includes(s.code));
     } else if (marketScope === 'KEY_BROKER') {
       list = list.filter(s => KEY_BROKER_TRACKING_CODES.includes(s.code));
+    } else if (marketScope === 'WARRANT_BUY') {
+      list = list.filter(s => (s.dealerHedgeNet || 0) > 0);
+    } else if (marketScope === 'WARRANT_SELL') {
+      list = list.filter(s => (s.dealerHedgeNet || 0) < 0);
     } else if (marketScope === 'CACHED') {
       list = list.filter(s => s.isUserCached);
     }
@@ -778,13 +782,24 @@ export default function StockScreener({
       list = list.filter(s => s.maintRatio <= Number(customFilters.maxMaintRatio));
     }
 
-    // 6. 排序（置頂股永遠優先）
+    // 6. 排序（權證避險排行模式下依避險金額絕對排行；其餘模式置頂股優先）
+    const isWarrantRankMode = marketScope === 'WARRANT_BUY' || marketScope === 'WARRANT_SELL';
     list.sort((a, b) => {
-      const aPinned = pinnedCodes.includes(a.code) ? 1 : 0;
-      const bPinned = pinnedCodes.includes(b.code) ? 1 : 0;
-      if (aPinned !== bPinned) return bPinned - aPinned;
+      if (!isWarrantRankMode) {
+        const aPinned = pinnedCodes.includes(a.code) ? 1 : 0;
+        const bPinned = pinnedCodes.includes(b.code) ? 1 : 0;
+        if (aPinned !== bPinned) return bPinned - aPinned;
+      }
 
-      if (!sortConfig.key) return 0;
+      if (!sortConfig.key) {
+        if (marketScope === 'WARRANT_BUY') {
+          return (b.dealerHedgeAmtWan || 0) - (a.dealerHedgeAmtWan || 0) || (b.dealerHedgeNet || 0) - (a.dealerHedgeNet || 0);
+        }
+        if (marketScope === 'WARRANT_SELL') {
+          return (a.dealerHedgeAmtWan || 0) - (b.dealerHedgeAmtWan || 0) || (a.dealerHedgeNet || 0) - (b.dealerHedgeNet || 0);
+        }
+        return 0;
+      }
       const valA = a[sortConfig.key];
       const valB = b[sortConfig.key];
       if (typeof valA === 'string') {
@@ -1051,6 +1066,29 @@ export default function StockScreener({
       }
     },
     {
+      id: 'warrant-buy',
+      label: `⚡ 權證避險大買 (${stocks.filter(s => (s.dealerHedgeNet || 0) > 0).length})`,
+      active: marketScope === 'WARRANT_BUY',
+      apply: () => {
+        setMarketScope(prev => (prev === 'WARRANT_BUY' ? 'ALL' : 'WARRANT_BUY'));
+        setSortConfig({ key: null, direction: 'desc' });
+        setMomentumTarget('main');
+        setMomentumStage('ALL');
+      }
+    },
+    {
+      id: 'warrant-sell',
+      label: `❄️ 權證避險大賣 (${stocks.filter(s => (s.dealerHedgeNet || 0) < 0).length})`,
+      active: marketScope === 'WARRANT_SELL',
+      isBear: true,
+      apply: () => {
+        setMarketScope(prev => (prev === 'WARRANT_SELL' ? 'ALL' : 'WARRANT_SELL'));
+        setSortConfig({ key: null, direction: 'desc' });
+        setMomentumTarget('main');
+        setMomentumStage('ALL');
+      }
+    },
+    {
       id: 'day1-buy',
       label: `🔥 第1天轉買 (${stocks.filter(s => checkMomentumMatch(s, 'main', 'DAY1_BUY')).length})`,
       active: momentumTarget === 'main' && momentumStage === 'DAY1_BUY',
@@ -1214,7 +1252,15 @@ export default function StockScreener({
           {/* 篩選結果摘要與快速排序條 */}
           <div className="mobile-result-meta-bar">
             <span className="m-result-count">
-              {marketScope === 'PINNED' ? '⭐ 我的自選股' : '📊 符合條件'}{' '}
+              {marketScope === 'PINNED'
+                ? '⭐ 我的自選股'
+                : marketScope === 'KEY_BROKER'
+                  ? '🔑 關鍵分點追蹤'
+                  : marketScope === 'WARRANT_BUY'
+                    ? '⚡ 權證避險大買排行'
+                    : marketScope === 'WARRANT_SELL'
+                      ? '❄️ 權證避險大賣排行'
+                      : '📊 符合條件'}{' '}
               <strong>{filteredStocks.length.toLocaleString()}</strong> 檔
               {totalFilterCount > 0 && (
                 <button
@@ -1239,6 +1285,8 @@ export default function StockScreener({
                 id="mobile-select-sort"
               >
                 <option value="">排序：預設熱門</option>
+                <option value="dealerHedgeAmtWan">排序：權證避險金額(萬)</option>
+                <option value="dealerHedgeNet">排序：自營避險張數</option>
                 <option value="changePct">排序：漲跌幅%</option>
                 <option value="volume">排序：成交量</option>
                 <option value="main1">排序：主1%</option>
@@ -1365,6 +1413,54 @@ export default function StockScreener({
                         <Recent10Sparkbar values={activeMomObj?.recent10 || []} />
                       </div>
                     </div>
+
+                    {/* 權證避險（自營商避險）即時買賣超張數與萬元 */}
+                    {(marketScope === 'WARRANT_BUY' ||
+                      marketScope === 'WARRANT_SELL' ||
+                      Math.abs(stock.dealerHedgeAmtWan || 0) >= 300 ||
+                      Math.abs(stock.dealerHedgeNet || 0) >= 50) && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                          padding: '5px 8px',
+                          marginBottom: 6,
+                          borderRadius: 8,
+                          background:
+                            (stock.dealerHedgeNet || 0) >= 0
+                              ? 'rgba(239, 68, 68, 0.12)'
+                              : 'rgba(34, 197, 94, 0.12)',
+                          border:
+                            (stock.dealerHedgeNet || 0) >= 0
+                              ? '1px solid rgba(239, 68, 68, 0.35)'
+                              : '1px solid rgba(34, 197, 94, 0.35)',
+                          fontSize: '12.5px',
+                          fontVariantNumeric: 'tabular-nums'
+                        }}
+                      >
+                        <span>
+                          ⚡ 權證避險{' '}
+                          <strong className={getSignedColorClass(stock.dealerHedgeNet)}>
+                            {(stock.dealerHedgeNet || 0) > 0
+                              ? `+${stock.dealerHedgeNet.toLocaleString()}`
+                              : (stock.dealerHedgeNet || 0).toLocaleString()}
+                            張
+                          </strong>
+                          {' '}
+                          <strong className={getSignedColorClass(stock.dealerHedgeAmtWan)}>
+                            ({(stock.dealerHedgeAmtWan || 0) > 0
+                              ? `+${stock.dealerHedgeAmtWan.toLocaleString()}`
+                              : (stock.dealerHedgeAmtWan || 0).toLocaleString()}萬)
+                          </strong>
+                        </span>
+                        <span style={{ fontSize: '11.5px', opacity: 0.85 }}>
+                          買 {(stock.dealerHedgeBuy || 0).toLocaleString()} / 賣{' '}
+                          {(stock.dealerHedgeSell || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
 
                     {/* 第三列：5. 主力買賣超% (主1% / 主5%) ＋ 6. 布林帶寬% 與 斜率% (月線/上軌/下軌) */}
                     <div className="msc-core-metrics-grid">
@@ -1642,6 +1738,8 @@ export default function StockScreener({
                         { id: 'ALL', label: `全部 (${stocks.length})` },
                         { id: 'PINNED', label: `⭐ 自選股 (${pinnedCodes.length})` },
                         { id: 'KEY_BROKER', label: `🔑 關鍵分點 (${KEY_BROKER_TRACKING_CODES.length})` },
+                        { id: 'WARRANT_BUY', label: `⚡ 權證避險大買` },
+                        { id: 'WARRANT_SELL', label: `❄️ 權證避險大賣` },
                         { id: 'LISTED', label: '台股上市' },
                         { id: 'OTC', label: '台股上櫃' },
                         { id: 'CACHED', label: `⚡ 已快取 (${cachedCount})` }
@@ -1897,6 +1995,8 @@ export default function StockScreener({
             <option value="ALL">台股熱門選股池 ({stocks.length})</option>
             <option value="PINNED">⭐ 我的自選股 ({pinnedCodes.length})</option>
             <option value="KEY_BROKER">🔑 關鍵分點追蹤 ({KEY_BROKER_TRACKING_CODES.length})</option>
+            <option value="WARRANT_BUY">⚡ 今日權證避險大買排行</option>
+            <option value="WARRANT_SELL">❄️ 今日權證避險大賣排行</option>
             <option value="LISTED">台股上市</option>
             <option value="OTC">台股上櫃</option>
             <option value="CACHED">⚡ 曾搜尋快取股 ({cachedCount})</option>
@@ -1918,6 +2018,30 @@ export default function StockScreener({
             id="btn-quick-filter-key-broker"
           >
             🔑 關鍵分點 ({KEY_BROKER_TRACKING_CODES.length})
+          </button>
+
+          <button
+            className={`btn-watchlist-filter-pill ${marketScope === 'WARRANT_BUY' ? 'active' : ''}`}
+            onClick={() => {
+              setMarketScope(prev => (prev === 'WARRANT_BUY' ? 'ALL' : 'WARRANT_BUY'));
+              setSortConfig({ key: null, direction: 'desc' });
+            }}
+            title="一鍵排行：今日投資人大買權證→自營商避險買超金額由大到小排行"
+            id="btn-quick-filter-warrant-buy"
+          >
+            ⚡ 權證避險大買
+          </button>
+
+          <button
+            className={`btn-watchlist-filter-pill ${marketScope === 'WARRANT_SELL' ? 'active' : ''}`}
+            onClick={() => {
+              setMarketScope(prev => (prev === 'WARRANT_SELL' ? 'ALL' : 'WARRANT_SELL'));
+              setSortConfig({ key: null, direction: 'desc' });
+            }}
+            title="一鍵排行：今日投資人大賣權證→自營商避險賣超金額由大到小排行"
+            id="btn-quick-filter-warrant-sell"
+          >
+            ❄️ 權證避險大賣
           </button>
 
           <button
@@ -2356,6 +2480,20 @@ export default function StockScreener({
                 </th>
                 <th
                   className="sortable"
+                  onClick={() => handleSort('dealerHedgeNet')}
+                  title="避險(張)【自營商權證避險買賣超張數】：投資人大買認購權證時，自營商須買股避險（正值）；大賣權證或買認售時則須賣股避險（負值）"
+                >
+                  避險(張) {sortConfig.key === 'dealerHedgeNet' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th
+                  className="sortable"
+                  onClick={() => handleSort('dealerHedgeAmtWan')}
+                  title="避險(萬)【自營商權證避險淨額估算(萬元)】：自營商避險買賣超張數 × 收盤價 × 0.1"
+                >
+                  避險(萬) {sortConfig.key === 'dealerHedgeAmtWan' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th
+                  className="sortable"
                   onClick={() => handleSort('dayTradePct')}
                   title="當沖%【當沖成交比率】：當日沖銷總成交張數 / 當日總成交量 × 100%"
                 >
@@ -2572,6 +2710,26 @@ export default function StockScreener({
                     </td>
                     <td className={`num-cell ${getSignedColorClass(stock.dealerPct)}`}>
                       {stock.dealerPct}
+                    </td>
+                    <td
+                      className={`num-cell ${getSignedColorClass(stock.dealerHedgeNet)}`}
+                      title={`自營商權證避險：買 ${(stock.dealerHedgeBuy || 0).toLocaleString()} 張 / 賣 ${(stock.dealerHedgeSell || 0).toLocaleString()} 張 / 淨 ${(stock.dealerHedgeNet || 0) > 0 ? `+${stock.dealerHedgeNet}` : (stock.dealerHedgeNet || 0)} 張（近5日 ${(stock.dealerHedge5 || 0) > 0 ? `+${stock.dealerHedge5}` : (stock.dealerHedge5 || 0)} 張）`}
+                    >
+                      {stock.dealerHedgeNet
+                        ? stock.dealerHedgeNet > 0
+                          ? `+${stock.dealerHedgeNet.toLocaleString()}`
+                          : stock.dealerHedgeNet.toLocaleString()
+                        : 0}
+                    </td>
+                    <td
+                      className={`num-cell ${getSignedColorClass(stock.dealerHedgeAmtWan)}`}
+                      title={`權證避險淨額估算：${(stock.dealerHedgeAmtWan || 0).toLocaleString()} 萬｜權證避險總買賣額：${(stock.warrantAmt || 0).toLocaleString()} 萬`}
+                    >
+                      {stock.dealerHedgeAmtWan
+                        ? stock.dealerHedgeAmtWan > 0
+                          ? `+${stock.dealerHedgeAmtWan.toLocaleString()}`
+                          : stock.dealerHedgeAmtWan.toLocaleString()
+                        : 0}
                     </td>
                     <td className={`num-cell ${stock.dayTradePct > 0 ? 'cell-red' : 'cell-zero'}`}>
                       {stock.dayTradePct}

@@ -479,6 +479,191 @@ export function isStockKeyBroker(stockCode, brokerName) {
   return entry.aliases.some(alias => normalizeBrokerLabel(alias) === target);
 }
 
+/**
+ * 依據 60 日 100% 真實分點逐日買賣超與當日股價/漲跌幅，自動偵測「低檔/大跌進場、高檔/大漲賣出」之波段神準關鍵分點
+ */
+export function detectSmartMoneyKeyBrokers(stock, extraHistories = {}) {
+  const empty = { byId: {}, topList: [] };
+  if (!stock || !Array.isArray(stock.kline) || stock.kline.length < 15) return empty;
+
+  const kline = stock.kline;
+  const recent60 = kline.slice(-60);
+  const closes60 = recent60.map(d => Number(d.close) || 0).filter(v => v > 0);
+  if (closes60.length < 10) return empty;
+
+  const minClose = Math.min(...closes60);
+  const maxClose = Math.max(...closes60);
+  const priceSpan = maxClose - minClose;
+  if (priceSpan <= 0.01) return empty;
+
+  const latestClose = closes60[closes60.length - 1];
+  const minVolThreshold = latestClose >= 500 ? 12 : latestClose >= 150 ? 25 : 45;
+
+  const dayMetaByDate = new Map();
+  recent60.forEach(d => {
+    const c = Number(d.close) || 0;
+    if (c <= 0) return;
+    dayMetaByDate.set(d.date, {
+      close: c,
+      changePct: Number(d.changePct) || 0,
+      pos: (c - minClose) / priceSpan
+    });
+  });
+
+  // 收集該股所有具備真實逐日明細的分點（含雲端 60 日歷史與動態查詢歷史）
+  const historySources = {};
+  const rawHist = stock.realBrokerDailyHistory || {};
+  Object.entries(rawHist).forEach(([bid, arr]) => {
+    if (Array.isArray(arr) && arr.length > 0) historySources[bid] = arr;
+  });
+  const prefix = `${stock.code}:`;
+  Object.entries(extraHistories || {}).forEach(([k, arr]) => {
+    if (k.startsWith(prefix) && Array.isArray(arr) && arr.length > 0) {
+      const bid = k.slice(prefix.length);
+      historySources[bid] = arr;
+    }
+  });
+
+  const byId = {};
+  const topList = [];
+
+  Object.entries(historySources).forEach(([bid, series]) => {
+    let activeDays = 0;
+    let totalVol = 0;
+    let netBuyLots = 0;
+    let dipBuyLots = 0;
+    let buyCostSum = 0;
+    let buyPosSum = 0;
+
+    let netSellLots = 0;
+    let rallySellLots = 0;
+    let sellCostSum = 0;
+    let sellPosSum = 0;
+
+    for (const item of series) {
+      let dateKey, buy, sell, net;
+      if (Array.isArray(item)) {
+        [dateKey, buy, sell, net] = item;
+      } else if (item && !item.chipPending && item.net !== null && item.net !== undefined) {
+        if (item.isRealDaily === false) continue;
+        dateKey = item.date;
+        buy = Number(item.buy) || 0;
+        sell = Number(item.sell) || 0;
+        net = Number(item.net) || 0;
+      } else {
+        continue;
+      }
+
+      const meta = dayMetaByDate.get(dateKey);
+      if (!meta) continue;
+      const b = Number(buy) || 0;
+      const s = Number(sell) || 0;
+      const n = Number(net) || 0;
+      if (b === 0 && s === 0 && n === 0) continue;
+
+      activeDays++;
+      totalVol += b + s;
+
+      if (n > 0) {
+        netBuyLots += n;
+        buyCostSum += n * meta.close;
+        buyPosSum += n * meta.pos;
+        if (meta.pos <= 0.45 || meta.changePct <= -0.8) {
+          dipBuyLots += n;
+        }
+      } else if (n < 0) {
+        const absN = Math.abs(n);
+        netSellLots += absN;
+        sellCostSum += absN * meta.close;
+        sellPosSum += absN * meta.pos;
+        if (meta.pos >= 0.55 || meta.changePct >= 0.8) {
+          rallySellLots += absN;
+        }
+      }
+    }
+
+    if (activeDays < 3 || totalVol < minVolThreshold) return;
+
+    const avgBuyPos = netBuyLots > 0 ? buyPosSum / netBuyLots : null;
+    const avgSellPos = netSellLots > 0 ? sellPosSum / netSellLots : null;
+    const vwapBuy = netBuyLots > 0 ? buyCostSum / netBuyLots : null;
+    const vwapSell = netSellLots > 0 ? sellCostSum / netSellLots : null;
+    const dipBuyRatio = netBuyLots > 0 ? dipBuyLots / netBuyLots : 0;
+    const rallySellRatio = netSellLots > 0 ? rallySellLots / netSellLots : 0;
+
+    let pattern = null;
+    let smartScore = 0;
+    let spreadPct = 0;
+    let badgeText = '';
+    let summary = '';
+
+    // 模式 1：波段低買高賣（同時有買有賣，且賣均明顯高於買均、低檔/跌勢買進 + 高檔/漲勢賣出）
+    if (netBuyLots >= 15 && netSellLots >= 15 && vwapBuy > 0 && vwapSell > vwapBuy) {
+      spreadPct = Number((((vwapSell - vwapBuy) / vwapBuy) * 100).toFixed(1));
+      const posGap = avgSellPos - avgBuyPos;
+      if (spreadPct >= 1.5 && (posGap >= 0.1 || (dipBuyRatio >= 0.45 && rallySellRatio >= 0.45))) {
+        smartScore = Math.min(
+          99,
+          Math.round(
+            35 +
+              Math.min(30, spreadPct * 3.2) +
+              Math.min(18, dipBuyRatio * 18) +
+              Math.min(16, rallySellRatio * 16)
+          )
+        );
+        if (smartScore >= 72) {
+          pattern = 'swing';
+          badgeText = '🎯 低買高賣';
+          summary = `低檔/跌買 ${Math.round(dipBuyRatio * 100)}%｜高檔/漲賣 ${Math.round(rallySellRatio * 100)}%｜買均 ${vwapBuy.toFixed(1)} → 賣均 ${vwapSell.toFixed(1)} (+${spreadPct}%)`;
+        }
+      }
+    }
+
+    // 模式 2：低檔/大跌精準進場波段鎖碼（買超遠大於賣超，集中在低檔 42% 內或下跌日承接，且目前已有明顯浮盈）
+    if (!pattern && netBuyLots >= 25 && netBuyLots >= netSellLots * 2 && vwapBuy > 0) {
+      const unrealizedPct = Number((((latestClose - vwapBuy) / vwapBuy) * 100).toFixed(1));
+      if (avgBuyPos <= 0.42 && dipBuyRatio >= 0.6 && unrealizedPct >= 2.5) {
+        spreadPct = unrealizedPct;
+        smartScore = Math.min(
+          95,
+          Math.round(40 + Math.min(28, unrealizedPct * 2.5) + Math.min(25, dipBuyRatio * 25))
+        );
+        if (smartScore >= 72) {
+          pattern = 'dipBuy';
+          badgeText = '🎯 低檔神準買';
+          summary = `低檔/跌勢承接 ${Math.round(dipBuyRatio * 100)}%｜買均 ${vwapBuy.toFixed(1)} (現價浮盈 +${unrealizedPct}%)`;
+        }
+      }
+    }
+
+    if (pattern) {
+      const name = bid.replace(/^real-/, '');
+      const info = {
+        id: bid,
+        name,
+        pattern,
+        badgeText,
+        smartScore,
+        spreadPct,
+        dipBuyPct: Math.round(dipBuyRatio * 100),
+        rallySellPct: Math.round(rallySellRatio * 100),
+        vwapBuy: vwapBuy ? Number(vwapBuy.toFixed(2)) : null,
+        vwapSell: vwapSell ? Number(vwapSell.toFixed(2)) : null,
+        activeDays,
+        summary
+      };
+      topList.push(info);
+    }
+  });
+
+  topList.sort((a, b) => b.smartScore - a.smartScore || b.spreadPct - a.spreadPct);
+  const eliteTop = topList.slice(0, 5);
+  eliteTop.forEach(item => {
+    byId[item.id] = item;
+  });
+  return { byId, topList: eliteTop };
+}
+
 function seededRandom(seed) {
   let x = Math.sin(seed) * 10000;
   return x - Math.floor(x);
