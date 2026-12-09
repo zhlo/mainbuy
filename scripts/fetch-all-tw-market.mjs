@@ -290,13 +290,53 @@ async function main() {
   const tradingDates = await getRecentTradingDates(22);
   console.log(`📅 目標交易日範圍 (${tradingDates.length} 天): ${tradingDates[0]} ~ ${tradingDates[tradingDates.length - 1]}`);
 
-  // 1. 並行抓取靜態基本面與估值 (本益比 / 股淨比 / 殖利率 / 產業分類)
-  const [twseVal, tpexVal, twseCorp, tpexCorp] = await Promise.all([
+  // 1. 並行抓取靜態基本面、估值與最新融資融券餘額 (TWSE MI_MARGN + TPEx margin/balance)
+  const [twseVal, tpexVal, twseCorp, tpexCorp, twseMarginJson, tpexMarginJson] = await Promise.all([
     fetchJsonWithRetry('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL'),
     fetchJsonWithRetry('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis'),
     fetchJsonWithRetry('https://openapi.twse.com.tw/v1/opendata/t187ap03_L'),
-    fetchJsonWithRetry('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O')
+    fetchJsonWithRetry('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O'),
+    fetchJsonWithRetry('https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?response=json&selectType=ALL'),
+    fetchJsonWithRetry('https://www.tpex.org.tw/www/zh-tw/margin/balance?response=json')
   ]);
+
+  const marginMap = new Map();
+  const twseMarginTbl = (twseMarginJson?.tables || []).find(t => Array.isArray(t.data) && t.data.length > 100);
+  if (twseMarginTbl) {
+    for (const r of twseMarginTbl.data) {
+      const code = String(r[0] || '').trim();
+      if (!/^\d{4}$/.test(code)) continue;
+      const mPrev = Math.round(parseNum(r[5]) || 0);
+      const mBal = Math.round(parseNum(r[6]) || 0);
+      const sPrev = Math.round(parseNum(r[11]) || 0);
+      const sBal = Math.round(parseNum(r[12]) || 0);
+      marginMap.set(code, {
+        marginBal: mBal,
+        marginDiff: mBal - mPrev,
+        shortBal: sBal,
+        shortDiff: sBal - sPrev,
+        shortMarginRatio: mBal > 0 ? Number(((sBal / mBal) * 100).toFixed(1)) : 0
+      });
+    }
+  }
+  const tpexMarginRows = tpexMarginJson?.tables?.[0]?.data;
+  if (Array.isArray(tpexMarginRows)) {
+    for (const r of tpexMarginRows) {
+      const code = String(r[0] || '').trim();
+      if (!/^\d{4}$/.test(code)) continue;
+      const mPrev = Math.round(parseNum(r[2]) || 0);
+      const mBal = Math.round(parseNum(r[6]) || 0);
+      const sPrev = Math.round(parseNum(r[10]) || 0);
+      const sBal = Math.round(parseNum(r[14]) || 0);
+      marginMap.set(code, {
+        marginBal: mBal,
+        marginDiff: mBal - mPrev,
+        shortBal: sBal,
+        shortDiff: sBal - sPrev,
+        shortMarginRatio: mBal > 0 ? Number(((sBal / mBal) * 100).toFixed(1)) : 0
+      });
+    }
+  }
 
   const valuationMap = new Map();
   if (Array.isArray(twseVal)) {
@@ -340,7 +380,7 @@ async function main() {
     }
   }
 
-  console.log(`📋 已載入估值表 (${valuationMap.size} 檔) 與產業分類 (${industryMap.size} 檔)`);
+  console.log(`📋 已載入估值表 (${valuationMap.size} 檔)、產業分類 (${industryMap.size} 檔) 與融資融券餘額 (${marginMap.size} 檔)`);
 
   // 2. 分批抓取 22 個交易日之全市場收盤價 (每次 3 天並行，避免證交所/櫃買限流)
   const dailyQuotesByDate = new Map(); // date -> Map(code -> quote)
@@ -530,6 +570,13 @@ async function main() {
 
     const momentum = computeStockMomentum(kline);
     const val = valuationMap.get(code) || { pe: latestQ.pe || 0, pb: 0, dividendYield: 0 };
+    const mgInfo = marginMap.get(code) || {
+      marginBal: 0,
+      marginDiff: 0,
+      shortBal: 0,
+      shortDiff: 0,
+      shortMarginRatio: 0
+    };
 
     // 精簡版 K 線（僅存必要欄位以壓縮 JSON 體積）
     const compactKline = kline.map(d => ({
@@ -589,6 +636,11 @@ async function main() {
       dealerHedge5,
       dealerHedgeAmtWan,
       warrantAmt,
+      marginBal: mgInfo.marginBal,
+      marginDiff: mgInfo.marginDiff,
+      shortBal: mgInfo.shortBal,
+      shortDiff: mgInfo.shortDiff,
+      shortMarginRatio: mgInfo.shortMarginRatio,
       foreignConsec,
       trustConsec,
       pe: Number((val.pe || latestQ.pe || 0).toFixed(2)),

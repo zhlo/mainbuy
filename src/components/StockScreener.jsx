@@ -1549,6 +1549,32 @@ export default function StockScreener({
                           </strong>
                         </div>
                         <div className="msc-fund-item">
+                          <span>融資餘額</span>
+                          {(() => {
+                            const lastBar = stock.kline?.[stock.kline.length - 1];
+                            const mDiff = stock.marginDiff ?? lastBar?.marginDiff ?? 0;
+                            const mBal = stock.marginBal ?? lastBar?.marginBal ?? 0;
+                            return (
+                              <strong className={getSignedColorClass(mDiff)}>
+                                {mDiff > 0 ? `+${mDiff.toLocaleString()}` : mDiff.toLocaleString()} (餘 {mBal.toLocaleString()})
+                              </strong>
+                            );
+                          })()}
+                        </div>
+                        <div className="msc-fund-item">
+                          <span>融券餘額</span>
+                          {(() => {
+                            const lastBar = stock.kline?.[stock.kline.length - 1];
+                            const sDiff = stock.shortDiff ?? lastBar?.shortDiff ?? 0;
+                            const sBal = stock.shortBal ?? lastBar?.shortBal ?? 0;
+                            return (
+                              <strong className={getSignedColorClass(sDiff)}>
+                                {sDiff > 0 ? `+${sDiff.toLocaleString()}` : sDiff.toLocaleString()} (餘 {sBal.toLocaleString()})
+                              </strong>
+                            );
+                          })()}
+                        </div>
+                        <div className="msc-fund-item">
                           <span>本益比 (PE)</span>
                           <strong>{stock.pe || '--'}</strong>
                         </div>
@@ -2501,17 +2527,17 @@ export default function StockScreener({
                 </th>
                 <th
                   className="sortable"
-                  onClick={() => handleSort('marginPct')}
-                  title="融資%【融資變動佔比】：當日融資增減張數 / 當日總成交量 × 100%"
+                  onClick={() => handleSort('marginDiff')}
+                  title="融資餘額【今日增減(張) / 總餘額(張)】：今日減少顯示負值（如 -10），增加顯示正值（如 +130），下方顯示目前總融資餘額張數"
                 >
-                  融資%
+                  融資餘額 {sortConfig.key === 'marginDiff' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
                 </th>
                 <th
                   className="sortable"
-                  onClick={() => handleSort('shortPct')}
-                  title="融券%【融券變動佔比】：當日融券增減張數 / 當日總成交量 × 100%"
+                  onClick={() => handleSort('shortDiff')}
+                  title="融券餘額【今日增減(張) / 總餘額(張)】：今日減少 10 張顯示 -10，增加顯示正值，下方顯示目前總融券餘額張數"
                 >
-                  融券%
+                  融券餘額 {sortConfig.key === 'shortDiff' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : ''}
                 </th>
                 <th
                   className="sortable"
@@ -2734,12 +2760,39 @@ export default function StockScreener({
                     <td className={`num-cell ${stock.dayTradePct > 0 ? 'cell-red' : 'cell-zero'}`}>
                       {stock.dayTradePct}
                     </td>
-                    <td className={`num-cell ${getSignedColorClass(stock.marginPct)}`}>
-                      {stock.marginPct}
-                    </td>
-                    <td className={`num-cell ${getSignedColorClass(stock.shortPct)}`}>
-                      {stock.shortPct}
-                    </td>
+                    {(() => {
+                      const lastBar = stock.kline?.[stock.kline.length - 1];
+                      const mDiff = stock.marginDiff ?? lastBar?.marginDiff ?? 0;
+                      const mBal = stock.marginBal ?? lastBar?.marginBal ?? 0;
+                      const sDiff = stock.shortDiff ?? lastBar?.shortDiff ?? 0;
+                      const sBal = stock.shortBal ?? lastBar?.shortBal ?? 0;
+                      return (
+                        <>
+                          <td
+                            className={`num-cell ${getSignedColorClass(mDiff)}`}
+                            title={`融資今日增減：${mDiff > 0 ? `+${mDiff.toLocaleString()}` : mDiff.toLocaleString()} 張｜總融資餘額：${mBal.toLocaleString()} 張`}
+                          >
+                            <div style={{ lineHeight: 1.2 }}>
+                              {mDiff > 0 ? `+${mDiff.toLocaleString()}` : mDiff.toLocaleString()}
+                            </div>
+                            <div style={{ fontSize: '10px', color: 'var(--text-muted)', lineHeight: 1.15 }}>
+                              餘{mBal.toLocaleString()}
+                            </div>
+                          </td>
+                          <td
+                            className={`num-cell ${getSignedColorClass(sDiff)}`}
+                            title={`融券今日增減：${sDiff > 0 ? `+${sDiff.toLocaleString()}` : sDiff.toLocaleString()} 張｜總融券餘額：${sBal.toLocaleString()} 張`}
+                          >
+                            <div style={{ lineHeight: 1.2 }}>
+                              {sDiff > 0 ? `+${sDiff.toLocaleString()}` : sDiff.toLocaleString()}
+                            </div>
+                            <div style={{ fontSize: '10px', color: 'var(--text-muted)', lineHeight: 1.15 }}>
+                              餘{sBal.toLocaleString()}
+                            </div>
+                          </td>
+                        </>
+                      );
+                    })()}
                     <td className="num-cell cell-neutral">{stock.shortMarginRatio}</td>
                     <td className={`num-cell ${getSignedColorClass(stock.biasYear)}`}>
                       {stock.biasYear}

@@ -1827,6 +1827,10 @@ export async function fetchOfficialStockData(
     dayTradePct: fallbackStock?.dayTradePct || 24,
     marginPct: Math.round(((lastMarginDay.marginDiff || 0) / Math.max(1, lastMarginDay.volume)) * 100),
     shortPct: Math.round(((lastMarginDay.shortDiff || 0) / Math.max(1, lastMarginDay.volume)) * 100),
+    marginBal: lastMarginDay.marginBal ?? fallbackStock?.marginBal ?? 0,
+    marginDiff: lastMarginDay.marginDiff ?? fallbackStock?.marginDiff ?? 0,
+    shortBal: lastMarginDay.shortBal ?? fallbackStock?.shortBal ?? 0,
+    shortDiff: lastMarginDay.shortDiff ?? fallbackStock?.shortDiff ?? 0,
     shortMarginRatio:
       lastDay.marginBal > 0
         ? Number(((lastDay.shortBal / lastDay.marginBal) * 100).toFixed(1))
