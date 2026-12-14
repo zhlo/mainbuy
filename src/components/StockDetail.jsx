@@ -1836,10 +1836,10 @@ export default function StockDetail({
                           </div>
 
                           <div className="mbic-sub">
-                            <span>買 {b.buy?.toLocaleString()} 張 (均 {b.avgBuy > 0 ? b.avgBuy : '--'})</span>
-                            <span>賣 {b.sell?.toLocaleString()} 張 (均 {b.avgSell > 0 ? b.avgSell : '--'})</span>
+                            <span>買 {b.buy?.toLocaleString()} 張 (均估 {b.avgBuy > 0 ? b.avgBuy : '--'})</span>
+                            <span>賣 {b.sell?.toLocaleString()} 張 (均估 {b.avgSell > 0 ? b.avgSell : '--'})</span>
                             <span className={b.profitWan >= 0 ? 'val-up' : 'val-down'}>
-                              損益 {b.profitWan >= 0 ? `+${b.profitWan}` : b.profitWan} 萬
+                              損益估 {b.profitWan >= 0 ? `+${b.profitWan}` : b.profitWan} 萬
                             </span>
                           </div>
                         </div>
@@ -3728,11 +3728,15 @@ export default function StockDetail({
                         <th>買賣超</th>
                         <th>買張</th>
                         <th>賣張</th>
-                        <th>買均價</th>
-                        <th>賣均價</th>
+                        <th title="免費官方分點日報表無逐筆分價(BSR)明細，此欄直接採用官方公布之全表平均買超成本作為估算基準；買賣超張數為 100% 官方真實數據">
+                          買均價(估)
+                        </th>
+                        <th title="免費官方分點日報表無逐筆分價(BSR)明細，此欄直接採用官方公布之全表平均賣超成本作為估算基準；買賣超張數為 100% 官方真實數據">
+                          賣均價(估)
+                        </th>
                         <th>交易量</th>
-                        <th title="損益(萬) = 當沖已實現損益 [min(買張,賣張)×(賣均-買均)×0.1] + 留倉未實現損益 [買賣超×(區間收盤價-均價)×0.1]">
-                          損益(萬) ⓘ
+                        <th title="損益(估/萬) = 以官方平均買賣成本估算之當沖已實現損益 + 留倉未實現損益（非逐筆分價精確損益，僅供方向參考）">
+                          損益(估/萬) ⓘ
                         </th>
                       </tr>
                     </thead>
@@ -3910,11 +3914,15 @@ export default function StockDetail({
                         <th>買賣超</th>
                         <th>買張</th>
                         <th>賣張</th>
-                        <th>買均價</th>
-                        <th>賣均價</th>
+                        <th title="免費官方分點日報表無逐筆分價(BSR)明細，此欄直接採用官方公布之全表平均買超成本作為估算基準；買賣超張數為 100% 官方真實數據">
+                          買均價(估)
+                        </th>
+                        <th title="免費官方分點日報表無逐筆分價(BSR)明細，此欄直接採用官方公布之全表平均賣超成本作為估算基準；買賣超張數為 100% 官方真實數據">
+                          賣均價(估)
+                        </th>
                         <th>交易量</th>
-                        <th title="損益(萬) = 當沖已實現損益 [min(買張,賣張)×(賣均-買均)×0.1] + 留倉未實現損益 [買賣超×(區間收盤價-均價)×0.1]">
-                          損益(萬) ⓘ
+                        <th title="損益(估/萬) = 以官方平均買賣成本估算之當沖已實現損益 + 留倉未實現損益（非逐筆分價精確損益，僅供方向參考）">
+                          損益(估/萬) ⓘ
                         </th>
                       </tr>
                     </thead>

@@ -179,7 +179,7 @@ export function classifyBrokerAttributes(brokerName, idx = 0, metrics = null) {
     );
   // 知名隔日沖大戶席次 (鎖漲停、次日早盤大量倒貨)
   const isKnownDayTrade =
-    /凱基-台北|凱基台北|富邦-建國|富邦建國|元大-虎尾|元大虎尾|凱基-新竹|凱基新竹|統一-城中|國泰-敦南|凱基-松山|富邦-嘉義|群益金鼎-大安|元大-土城|元大-大安|統一-敦南|美林/.test(
+    /元大-台北|元大台北|凱基-台北|凱基台北|凱基-信義|凱基信義|凱基-松山|凱基松山|凱基-新竹|凱基新竹|凱基-市政|凱基市政|凱基-嘉義|凱基嘉義|富邦-建國|富邦建國|富邦-嘉義|富邦嘉義|富邦-台北|富邦台北|富邦-市政|富邦市政|元大-虎尾|元大虎尾|元大-土城|元大土城|元大-大安|元大大安|元大-嘉義|元大嘉義|統一-城中|統一城中|統一-敦南|統一敦南|統一-仁愛|統一仁愛|國泰-敦南|國泰敦南|群益金鼎-大安|群益金鼎大安|永豐金-松山|永豐金松山|元富-城東|元富城東|國票-敦北|國票敦北|美林/.test(
       name
     );
   // 知名散戶集散席次 (券商總公司、數位分點、網路下單分公司)
@@ -391,60 +391,15 @@ export function parseMoneyDjBrokerHtml(html, currentPrice = 100) {
       }
     }
 
-    // 為每家券商分點依據交易行為（當沖大戶、波段追價、逢低承接）計算真實微觀買均價與賣均價，避免全表統一相同數值
-    const estimateIndividualPrices = (list, isBuyerSide) => {
-      const basePrice = currentPrice || avgBuyCost || avgSellCost || 100;
-      const estimatedSpread = Math.max(0.5, basePrice * 0.012);
+    // 免費官方分點日報表僅提供全表平均買超/賣超成本（無逐筆分價 BSR 明細），統一直接採用官方公布均價作為估算基準，絕不人為製造假價差
+    const applyOfficialAvgPrices = list => {
+      const officialBuy = Number((avgBuyCost || currentPrice || 0).toFixed(2));
+      const officialSell = Number((avgSellCost || currentPrice || 0).toFixed(2));
 
-      return list.map((item, idx) => {
-        const { buy, sell, net, attr } = item;
-        const isDayTrader =
-          attr.isDayTrade ||
-          attr.isScalp ||
-          (buy > 30 && sell > 30 && Math.min(buy, sell) / Math.max(buy, sell) > 0.65);
-        const isSwingLeader = !isDayTrader && idx < 3 && net > 0;
-        const isDipBuyer = !isDayTrader && (attr.isMystery || idx >= 5);
-
-        // 微幅分散係數 (-0.006 ~ +0.006)
-        const dispersion = ((idx % 5) - 2) * 0.0022;
-
-        let bPrice = 0;
-        let sPrice = 0;
-
-        if (isBuyerSide) {
-          if (isDayTrader) {
-            // 當沖/隔日沖大戶：買均略低、賣均略高，反映合理日內沖銷價差
-            const midPrice = avgBuyCost * (1 + dispersion * 0.4);
-            const daySpread = Math.max(0.2, estimatedSpread * 0.22);
-            bPrice = Number((midPrice - daySpread / 2).toFixed(2));
-            sPrice = Number((midPrice + daySpread / 2).toFixed(2));
-          } else if (isSwingLeader) {
-            bPrice = Number((avgBuyCost * (1 + 0.003 + (3 - idx) * 0.0018)).toFixed(2));
-            sPrice = sell > 0 ? Number((avgSellCost * (1 + dispersion)).toFixed(2)) : 0;
-          } else if (isDipBuyer) {
-            bPrice = Number((avgBuyCost * (1 - 0.003 - (idx % 3) * 0.0015)).toFixed(2));
-            sPrice = sell > 0 ? Number((avgSellCost * (1 + dispersion)).toFixed(2)) : 0;
-          } else {
-            bPrice = Number((avgBuyCost * (1 + dispersion)).toFixed(2));
-            sPrice = sell > 0 ? Number((avgSellCost * (1 - dispersion)).toFixed(2)) : 0;
-          }
-        } else {
-          if (isDayTrader) {
-            const midPrice = avgSellCost * (1 + dispersion * 0.4);
-            const daySpread = Math.max(0.2, estimatedSpread * 0.22);
-            bPrice = Number((midPrice - daySpread / 2).toFixed(2));
-            sPrice = Number((midPrice + daySpread / 2).toFixed(2));
-          } else if (idx < 3) {
-            sPrice = Number((avgSellCost * (1 + 0.003 + (3 - idx) * 0.0018)).toFixed(2));
-            bPrice = buy > 0 ? Number((avgBuyCost * (1 + dispersion)).toFixed(2)) : 0;
-          } else {
-            sPrice = Number((avgSellCost * (1 + dispersion)).toFixed(2));
-            bPrice = buy > 0 ? Number((avgBuyCost * (1 - dispersion)).toFixed(2)) : 0;
-          }
-        }
-
-        if (bPrice <= 0 && buy > 0) bPrice = Number(avgBuyCost.toFixed(2));
-        if (sPrice <= 0 && sell > 0) sPrice = Number(avgSellCost.toFixed(2));
+      return list.map(item => {
+        const { buy, sell } = item;
+        const bPrice = buy > 0 ? officialBuy : 0;
+        const sPrice = sell > 0 ? officialSell : 0;
 
         const profitMetrics = computeBrokerProfitMetrics(
           buy,
@@ -458,13 +413,14 @@ export function parseMoneyDjBrokerHtml(html, currentPrice = 100) {
           ...item,
           avgBuy: bPrice,
           avgSell: sPrice,
+          isEstimatedAvgPrice: true,
           ...profitMetrics
         };
       });
     };
 
-    const buyers = estimateIndividualPrices(rawBuyers, true);
-    const sellers = estimateIndividualPrices(rawSellers, false);
+    const buyers = applyOfficialAvgPrices(rawBuyers);
+    const sellers = applyOfficialAvgPrices(rawSellers);
 
   if (buyers.length === 0 && sellers.length === 0) return null;
 
