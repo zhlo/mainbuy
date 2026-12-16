@@ -291,12 +291,12 @@ export function analyzeSeriesMomentum(series = []) {
   const prevBuyCount = [prev1, prev2, prev3].filter(v => v >= 0).length;
   const isDay1Sell = today < 0 && prev1 >= 0 && prevBuyCount >= 2;
 
-  const is5DBuy = buyDays5 >= 3 && net5 > 0;
-  const is10DBuy = buyDays10 >= 6 && net10 > 0;
-  const is20DBuy = buyDays20 >= 11 && net20 > 0;
+  const is5DBuy = buyDays5 >= 3 && net5 > 0 && today >= 0;
+  const is10DBuy = buyDays10 >= 6 && net10 > 0 && today >= 0;
+  const is20DBuy = buyDays20 >= 11 && net20 > 0 && today >= 0;
 
-  const is5DSell = sellDays5 >= 3 && net5 < 0;
-  const is10DSell = sellDays10 >= 6 && net10 < 0;
+  const is5DSell = sellDays5 >= 3 && net5 < 0 && today <= 0;
+  const is10DSell = sellDays10 >= 6 && net10 < 0 && today <= 0;
 
   let tag = '區間震盪';
   let tagType = 'neutral';

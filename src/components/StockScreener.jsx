@@ -273,13 +273,13 @@ const PRESET_STRATEGIES = {
     { id: 'main-surge', label: '主力集中飆升 (主1 ≥ 20%)', desc: '當日主力買賣超集中度 ≥ 20%', check: s => s.main1 >= 20 },
     { id: 'main-wave', label: '主力波段鎖碼 (主1/主5/主10皆≥10%)', desc: '短中長天期主力同步集中買進', check: s => s.main1 >= 10 && s.main5 >= 10 && s.main10 >= 10 },
     { id: 'trust-streak', label: '投信連買作帳 (投信連買 ≥ 2日)', desc: '投信法人連續買超 ≥ 2 日', check: s => s.trustConsec >= 2 },
-    { id: 'dual-inst', label: '主力+投信同買 (主力&投信同步偏多)', desc: '主力與投信同步買超或連買共振', check: s => (s.main1 > 0 || s.mainConsec > 0 || s.momentum?.main?.todayNet > 0) && (s.trustPct > 0 || s.trustConsec > 0 || s.momentum?.trust?.todayNet > 0) },
-    { id: 'dual-sell-inst', label: '📉 主力+投信同賣 (多殺多/空方狙擊)', desc: '主力與投信同步賣超調節或連賣，適合避開或放空操作', check: s => (s.main1 < 0 || s.mainConsec < 0 || s.momentum?.main?.todayNet < 0) && (s.trustPct < 0 || s.trustConsec < 0 || s.momentum?.trust?.todayNet < 0) },
+    { id: 'dual-inst', label: '主力+投信同買 (今日主投同步買超)', desc: '今日主力與投信同步為正買超（不含當日翻賣或 0 張）', check: s => (s.momentum?.main?.todayNet > 0 || (s.momentum?.main?.todayNet === undefined && s.main1 > 0)) && (s.momentum?.trust?.todayNet > 0 || (s.momentum?.trust?.todayNet === undefined && s.trustPct > 0)) },
+    { id: 'dual-sell-inst', label: '📉 主力+投信同賣 (今日主投同步賣超)', desc: '今日主力與投信同步賣超調節，適合避開或放空操作', check: s => (s.momentum?.main?.todayNet < 0 || (s.momentum?.main?.todayNet === undefined && s.main1 < 0)) && (s.momentum?.trust?.todayNet < 0 || (s.momentum?.trust?.todayNet === undefined && s.trustPct < 0)) },
     { id: 'main-dump', label: '📉 主力波段出貨 (主1 ≤ -10% & 主5 ≤ -5%)', desc: '短中期主力分點持續大舉倒貨調節', check: s => s.main1 <= -10 && s.main5 <= -5 },
-    { id: 'low-pb-company', label: '股淨比 < 0.5 公司派大買', desc: '股價淨值比低於 0.5 且主力集中買超，容易是長線低點', check: s => s.pb < 0.5 && s.main1 > 0 }
+    { id: 'low-pb-company', label: '股淨比 < 0.5 公司派大買', desc: '股價淨值比低於 0.5 且主力集中買超，容易是長線低點', check: s => s.pb > 0 && s.pb < 0.5 && s.main1 > 0 }
   ],
   tech: [
-    { id: 'boll-squeeze', label: '布林通道壓縮突破 (帶寬 ≤ 12% & 位階 ≥ 6)', desc: '布林帶寬收斂後向上突破通道上軌', check: s => s.bandWidth <= 12 && s.bandPos >= 6 },
+    { id: 'boll-squeeze', label: '布林通道壓縮突破 (帶寬 ≤ 12% & 位階 ≥ 6)', desc: '布林帶寬收斂後向上突破通道上軌', check: s => s.bandWidth > 0 && s.bandWidth <= 12 && s.bandPos >= 6 },
     { id: 'band-expand', label: '高帶寬強勢噴出 (帶寬 ≥ 20%)', desc: '布林帶寬張口 ≥ 20% 強勢股', check: s => s.bandWidth >= 20 },
     { id: 'slope-up', label: '月線與上軌斜率同步翻正 (斜率 > 0)', desc: '月線斜率 > 0 且上通道斜率 > 0 同步向上', check: s => s.monthSlope > 0 && s.upperSlope > 0 },
     { id: 'slope-channel-up', label: '布林上下軌同步向上擴張', desc: '上軌斜率 > 0 且下軌斜率 > 0 多頭通道上揚', check: s => s.upperSlope > 0 && s.lowerSlope > 0 },
@@ -293,7 +293,7 @@ const PRESET_STRATEGIES = {
   fundamental: [
     { id: 'rev-growth', label: '營收高成長 (YOY ≥ 25% & MOM > 0%)', desc: '年營收成長率 ≥ 25% 且月營收正成長', check: s => s.revYoY >= 25 && s.revMoM > 0 },
     { id: 'high-yield', label: '高殖利率定存 (殖利率 ≥ 4% & 連續年 ≥ 10)', desc: '殖利率 ≥ 4% 且連續配息超過 10 年', check: s => s.dividendYield >= 4 && s.divYears >= 10 },
-    { id: 'maint-warn', label: '融資維持率 < 130% 警戒', desc: '維持率低於 130%，融資過高易多殺多', check: s => s.maintRatio < 130 }
+    { id: 'maint-warn', label: '融資維持率 < 130% 警戒', desc: '維持率低於 130%，融資過高易多殺多', check: s => s.maintRatio > 0 && s.maintRatio < 130 }
   ]
 };
 
@@ -366,43 +366,33 @@ function checkMomentumMatch(stock, target, stage) {
     }
   };
 
-  const isPositiveBuy = mObj =>
-    Boolean(
-      mObj &&
-        (mObj.isDay1Buy ||
-          mObj.is5DBuy ||
-          mObj.is10DBuy ||
-          mObj.is20DBuy ||
-          mObj.todayNet > 0)
-    );
-
-  const isNegativeSell = mObj =>
-    Boolean(
-      mObj &&
-        (mObj.isDay1Sell ||
-          mObj.is5DSell ||
-          mObj.is10DSell ||
-          mObj.todayNet < 0)
-    );
+  const isTodayBuying = mObj => Boolean(mObj && Number(mObj.todayNet) > 0);
+  const isTodaySelling = mObj => Boolean(mObj && Number(mObj.todayNet) < 0);
 
   if (target === 'dual') {
-    // 主力 + 投信同買：即便 stage === 'ALL' 也立即篩出主力與投信同步偏買的個股
+    // 主力 + 投信同買：嚴格要求「最新交易日主力買超 > 0 且 投信買超 > 0」，絕不混入當日翻賣或 0 張標的
+    if (!isTodayBuying(mom.main) || !isTodayBuying(mom.trust)) {
+      return false;
+    }
     if (stage === 'ALL') {
-      return isPositiveBuy(mom.main) && isPositiveBuy(mom.trust);
+      return true;
     }
     if (stage === 'DAY1_BUY') {
-      return (mom.main?.isDay1Buy || mom.main?.is5DBuy) && (mom.trust?.isDay1Buy || mom.trust?.is5DBuy);
+      return Boolean(mom.main?.isDay1Buy || mom.trust?.isDay1Buy);
     }
     return matchSingle(mom.main) && matchSingle(mom.trust);
   }
 
   if (target === 'dualSell') {
-    // 主力 + 投信同賣：即便 stage === 'ALL' 也立即篩出主力與投信同步偏賣的個股
+    // 主力 + 投信同賣：嚴格要求「最新交易日主力賣超 < 0 且 投信賣超 < 0」
+    if (!isTodaySelling(mom.main) || !isTodaySelling(mom.trust)) {
+      return false;
+    }
     if (stage === 'ALL' || stage === 'SELL_BEAR') {
-      return isNegativeSell(mom.main) && isNegativeSell(mom.trust);
+      return true;
     }
     if (stage === 'DAY1_SELL') {
-      return (mom.main?.isDay1Sell || mom.main?.is5DSell) && (mom.trust?.isDay1Sell || mom.trust?.is5DSell);
+      return Boolean(mom.main?.isDay1Sell || mom.trust?.isDay1Sell);
     }
     return matchSingle(mom.main) && matchSingle(mom.trust);
   }
