@@ -1,7 +1,7 @@
 // MainBuy 主力雷達 — 輕量安全 Service Worker
 // 嚴格規則：絕不快取 live-data.json、market-stocks.json 與任何外部動態 API，確保每次皆讀取最新真實市場資料
 
-const SHELL_CACHE = 'mainbuy-shell-v1';
+const SHELL_CACHE = 'mainbuy-shell-v2';
 const STATIC_ASSETS = [
   './',
   './index.html',

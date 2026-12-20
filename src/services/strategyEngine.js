@@ -344,8 +344,32 @@ export function computeStockSignals(stock) {
   // 隔日沖佔比 & 關鍵分點
   const dayTradeInfo = getDayTradeBrokerShare(stock);
   const hasDayTradeWarning = dayTradeInfo.share >= BOLL_SQUEEZE_CONFIG.DAYTRADE_BROKER_MAX_SHARE;
-  const smartMoneyBrokers = stock?.hasRealBrokerReport ? detectSmartMoneyKeyBrokers(stock) : [];
-  const smartMoneyBuying = smartMoneyBrokers.filter(b => Number(b.recent5Net || b.net || 0) > 0);
+  const smartMoneyRaw = stock?.hasRealBrokerReport ? detectSmartMoneyKeyBrokers(stock) : null;
+  const smartMoneyList = Array.isArray(smartMoneyRaw?.topList)
+    ? smartMoneyRaw.topList
+    : Array.isArray(smartMoneyRaw)
+    ? smartMoneyRaw
+    : [];
+  const report5 = stock?.realBrokerReports?.['5'] || stock?.realBrokerReports?.['1'];
+  const report5Map = new Map();
+  if (report5) {
+    (Array.isArray(report5.buyers) ? report5.buyers : []).forEach(b => {
+      report5Map.set(b.name, Number(b.net ?? (Number(b.buy || 0) - Number(b.sell || 0))));
+    });
+    (Array.isArray(report5.sellers) ? report5.sellers : []).forEach(b => {
+      report5Map.set(b.name, Number(b.net ?? (Number(b.buy || 0) - Number(b.sell || 0))));
+    });
+  }
+  const smartMoneyBrokers = smartMoneyList.map(sb => {
+    const net5 = report5Map.has(sb.name) ? report5Map.get(sb.name) : 0;
+    return {
+      ...sb,
+      recent5Net: net5
+    };
+  });
+  const smartMoneyBuying = smartMoneyBrokers.filter(
+    b => Number(b.recent5Net || 0) > 0 || b.pattern === 'dipBuy'
+  );
   const trackedKeyInfo = getTrackedKeyBrokerActivity(stock);
   const hasKeyBrokerSupport =
     smartMoneyBuying.length > 0 || trackedKeyInfo.buyingToday.length > 0;
