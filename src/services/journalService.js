@@ -1,10 +1,10 @@
 export const JOURNAL_STORAGE_KEY = 'mainbuy_v2_trade_journal';
 
 export const JOURNAL_STRATEGIES = [
-  '四維順風',
-  '布林壓縮突破',
+  '布林極致壓縮',
+  '四維法人突破',
+  '創高領頭羊',
   '權證避險急攻',
-  '關鍵分點低接',
   '計畫外交易'
 ];
 

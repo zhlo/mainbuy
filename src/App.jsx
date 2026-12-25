@@ -65,8 +65,9 @@ export default function App() {
   });
 
   // 三大核心主分頁：'screener' (選股) | 'backtest' (回測) | 'journal' (交易紀錄)
+  const [taiex, setTaiex] = useState(null);
   const [activeTab, setActiveTab] = useState('screener');
-  const [activeStrategy, setActiveStrategy] = useState('tripleWind');
+  const [activeStrategy, setActiveStrategy] = useState('bollSqueeze');
   const [selectedCode, setSelectedCode] = useState('');
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
@@ -169,6 +170,7 @@ export default function App() {
       const snapshot = await fetchPrebuiltCloudSnapshot();
       if (snapshot && Array.isArray(snapshot.stocks) && snapshot.stocks.length > 0) {
         setStocks(snapshot.stocks);
+        if (snapshot.taiex) setTaiex(snapshot.taiex);
         setSyncState({
           status: 'synced',
           syncedCount: snapshot.stocks.length,
@@ -268,15 +270,15 @@ export default function App() {
     };
   }, [isMobile, isSettingsOpen, tradeModalDraft, isPullRefreshing, pullDistance, syncCloudSnapshot, showToast]);
 
-  // 4 大策略掃描結果（快取計算，切換秒回應）
+  // 4 大數據驗證策略掃描結果（快取計算，切換秒回應）
   const strategyResults = useMemo(() => {
     return {
-      tripleWind: scanStocksByStrategy(stocks, 'tripleWind'),
-      bollSqueeze: scanStocksByStrategy(stocks, 'bollSqueeze'),
-      warrantHedge: scanStocksByStrategy(stocks, 'warrantHedge'),
-      keyBrokerDip: scanStocksByStrategy(stocks, 'keyBrokerDip')
+      bollSqueeze: scanStocksByStrategy(stocks, 'bollSqueeze', taiex),
+      tripleWind: scanStocksByStrategy(stocks, 'tripleWind', taiex),
+      leader60: scanStocksByStrategy(stocks, 'leader60', taiex),
+      warrantHedge: scanStocksByStrategy(stocks, 'warrantHedge', taiex)
     };
-  }, [stocks]);
+  }, [stocks, taiex]);
 
   const activeList = strategyResults[activeStrategy] || [];
   const activeStrategyInfo = STRATEGY_META.find(s => s.id === activeStrategy) || STRATEGY_META[0];
@@ -307,8 +309,8 @@ export default function App() {
   }, [stocks, selectedCode, activeList]);
 
   const selectedSignal = useMemo(
-    () => (selectedStock ? computeStockSignals(selectedStock) : null),
-    [selectedStock]
+    () => (selectedStock ? computeStockSignals(selectedStock, activeStrategy, taiex) : null),
+    [selectedStock, activeStrategy, taiex]
   );
 
   // 選擇股票：若該股為精簡全市場股（尚無真實分點與完整243日K線），自動背景補抓
@@ -410,8 +412,8 @@ export default function App() {
     showToast(`已還原 ${importedList.length} 筆交易紀錄`);
   };
 
-  // 全市場大數據策略回測報告（含固定持有一週對照）
-  const backtestReports = useMemo(() => runBigDataBacktest(stocks), [stocks]);
+  // 全市場大數據策略回測報告（含大盤多頭濾網與固定持有一週對照）
+  const backtestReports = useMemo(() => runBigDataBacktest(stocks, taiex), [stocks, taiex]);
   const activeBacktest = backtestReports[activeStrategy] || null;
 
   const openPositionsCount = useMemo(
@@ -604,6 +606,7 @@ export default function App() {
               <StockDecisionPanel
                 stock={selectedStock}
                 signal={selectedSignal}
+                taiex={taiex}
                 activeStrategyId={activeStrategy}
                 activeStrategyName={activeStrategyInfo.name}
                 showSignalMarkers={showSignalMarkers}

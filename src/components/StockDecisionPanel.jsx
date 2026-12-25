@@ -16,7 +16,8 @@ function fmtPrice(v) {
 export default function StockDecisionPanel({
   stock,
   signal,
-  activeStrategyId = 'tripleWind',
+  taiex = null,
+  activeStrategyId = 'bollSqueeze',
   activeStrategyName,
   showSignalMarkers = true,
   onToggleSignalMarkers,
@@ -34,8 +35,8 @@ export default function StockDecisionPanel({
   const [loadingBrokerKey, setLoadingBrokerKey] = useState('');
 
   const signalTrades = useMemo(
-    () => (stock ? simulateStockStrategy(stock, activeStrategyId) : []),
-    [stock, activeStrategyId]
+    () => (stock ? simulateStockStrategy(stock, activeStrategyId, taiex) : []),
+    [stock, activeStrategyId, taiex]
   );
 
   // 切換股票時清空前一支股票的分點選擇狀態（防止跨股殘留）
@@ -151,14 +152,12 @@ export default function StockDecisionPanel({
                 entryPrice: signal.close,
                 strategy: activeStrategyName || '四維順風',
                 suggestedReason:
-                  signal.lampKey === 'deep_blue'
-                    ? '🔵深藍燈共振'
-                    : signal.strategies.bollSqueeze.matched
+                  signal.strategies.bollSqueeze?.matched
                     ? '📦布林壓縮2倍量'
-                    : signal.strategies.warrantHedge.matched
+                    : signal.strategies.warrantHedge?.matched
                     ? '⚡權證避險大買'
-                    : signal.strategies.keyBrokerDip.matched
-                    ? '🎯關鍵分點回補'
+                    : signal.lampKey === 'deep_blue'
+                    ? '🔵深藍燈共振'
                     : ''
               })
             }
@@ -215,27 +214,27 @@ export default function StockDecisionPanel({
           <div className="v2-plan-box">
             <div className="v2-plan-label">參考進場</div>
             <div className="v2-plan-value">{fmtPrice(tradePlan.entryPrice)}</div>
-            <div className="v2-plan-sub">回測支撐 {fmtPrice(tradePlan.pullbackZone)}</div>
+            <div className="v2-plan-sub">5日線參考 {fmtPrice(tradePlan.pullbackZone)}</div>
           </div>
 
           <div className="v2-plan-box is-stop">
-            <div className="v2-plan-label">硬停損 (上限 -7%)</div>
+            <div className="v2-plan-label">緊停損 (截斷虧損)</div>
             <div className="v2-plan-value is-down">{fmtPrice(tradePlan.hardStopPrice)}</div>
             <div className="v2-plan-sub">風險 {tradePlan.hardStopPct}%</div>
           </div>
 
           <div className="v2-plan-box is-tp">
-            <div className="v2-plan-label">第一停利 (賣 1/3)</div>
+            <div className="v2-plan-label">移動停利啟動 (+18%)</div>
             <div className="v2-plan-value is-up">{fmtPrice(tradePlan.takeProfit1Price)}</div>
             <div className="v2-plan-sub">
-              +{tradePlan.takeProfit1Pct}% · 盈虧比 {tradePlan.riskRewardRatio}x
+              啟動10%回檔 · 風報比 1:{tradePlan.riskRewardRatio}
             </div>
           </div>
 
           <div className="v2-plan-box">
             <div className="v2-plan-label">{tradePlan.trailingDefenseLabel}</div>
             <div className="v2-plan-value">{fmtPrice(tradePlan.trailingDefensePrice)}</div>
-            <div className="v2-plan-sub">破線結算尾單</div>
+            <div className="v2-plan-sub">持滿5日後破月線出</div>
           </div>
         </div>
 

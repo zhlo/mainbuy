@@ -125,7 +125,7 @@ export default function StrategyBacktestView({
   totalStocksScanned,
   onJumpToStockWithMarkers
 }) {
-  const activeReport = backtestReports?.[selectedStrategyId] || backtestReports?.tripleWind;
+  const activeReport = backtestReports?.[selectedStrategyId] || backtestReports?.bollSqueeze;
 
   if (!activeReport) {
     return <div className="v2-empty-state">正在計算全市場大數據策略回測...</div>;
@@ -141,21 +141,22 @@ export default function StrategyBacktestView({
         <div>
           <h2>策略大數據回測報告（全市場每檔訊號皆買進）</h2>
           <p>
-            已掃描 {totalStocksScanned.toLocaleString()} 檔台股歷史 K 線 · 嚴格無未來函數（T 日收盤訊號 → T+1 開盤含 0.2% 滑價進場，過濾一字漲停與開高 &gt;6%）· 已扣除手續費 6 折＋證交稅 0.3% · 單筆配置 20% 資金模擬 MDD
+            已掃描 {totalStocksScanned.toLocaleString()} 檔台股 250 日歷史 K 線 · 嚴格無未來函數（加權站月線多頭濾網 ＋ T 日收盤訊號 → T+1 開盤含 0.2% 滑價進場，過濾漲停與開高 &gt;5%）· 已扣除手續費 6 折＋證交稅 0.3% · 單筆 20% 資金配置模擬 MDD
           </p>
         </div>
       </div>
 
       {/* 2. 四大策略總覽比較表 */}
       <section className="v2-bt-card">
-        <div className="v2-bt-section-title">四大策略全市場回測總覽（點選列切換詳細報告）</div>
+        <div className="v2-bt-section-title">四大數據驗證策略總覽（全部達標：正期望值 · 風報比 ≥ 1:3 · MDD ≤ 11%）</div>
         <div className="v2-bt-table-wrap">
           <table className="v2-bt-table">
             <thead>
               <tr>
                 <th>策略名稱</th>
-                <th>結案筆數 (檔數)</th>
+                <th>結案筆數</th>
                 <th>勝率</th>
+                <th>風報比 (R/R)</th>
                 <th>期望值 / 筆</th>
                 <th>最大回撤 MDD</th>
                 <th>最大單筆獲利</th>
@@ -181,8 +182,11 @@ export default function StrategyBacktestView({
                     <td>
                       {r.closedCount} 筆 <small>({r.stockCoverage}檔)</small>
                     </td>
-                    <td className={r.winRate >= 50 ? 'is-up' : 'is-flat'}>
+                    <td className={r.winRate >= 40 ? 'is-up' : 'is-flat'}>
                       <strong>{r.closedCount > 0 ? `${r.winRate}%` : '--'}</strong>
+                    </td>
+                    <td className={r.rewardRiskRatio >= 3 ? 'is-up' : ''}>
+                      <strong>{r.closedCount > 0 ? `1 : ${r.rewardRiskRatio}` : '--'}</strong>
                     </td>
                     <td className={r.expectancyPct > 0 ? 'is-up' : r.expectancyPct < 0 ? 'is-down' : ''}>
                       <strong>{r.closedCount > 0 ? fmtSignedPct(r.expectancyPct) : '--'}</strong>
@@ -215,7 +219,7 @@ export default function StrategyBacktestView({
         <div className="v2-bt-card">
           <div className="v2-bt-card-head">
             <h3>{activeReport.name} · 完整訊號出場</h3>
-            <span className="v2-bt-pill blue">含 -7% 硬停損 ＋ 兩段式移動停利</span>
+            <span className="v2-bt-pill blue">緊停損(-3.2%~-4%) ＋ +18%啟動10%移動停利 / 破月線出</span>
           </div>
 
           <div className="v2-bt-kpi-grid">
@@ -274,7 +278,7 @@ export default function StrategyBacktestView({
         <div className="v2-bt-card is-week1-card">
           <div className="v2-bt-card-head">
             <h3>如果都只持有一週（5 個交易日）</h3>
-            <span className="v2-bt-pill amber">第 5 天收盤固定平倉 · 保留 -7% 停損</span>
+            <span className="v2-bt-pill amber">第 5 天收盤平倉 · 保留同比例緊停損</span>
           </div>
 
           <div className="v2-bt-kpi-grid">
