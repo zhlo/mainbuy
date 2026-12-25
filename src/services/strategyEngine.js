@@ -212,8 +212,8 @@ function getDayTradeBrokerShare(stock) {
 }
 
 function getTrackedKeyBrokerActivity(stock) {
-  const trackedNames = KEY_BROKER_TRACKING_MAP[stock?.code];
-  if (!trackedNames || trackedNames.length === 0) {
+  const trackedEntry = KEY_BROKER_TRACKING_MAP[stock?.code];
+  if (!trackedEntry) {
     return { hasTracked: false, buyingToday: [], sellingToday: [] };
   }
   const report1 = stock?.realBrokerReports?.['1'] || stock?.realBrokerReports?.['5'];

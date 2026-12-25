@@ -4,6 +4,7 @@ import {
   fetchSingleBrokerHistoryFromPortal,
   expandCompactBrokerHistory
 } from '../services/liveStockService';
+import { simulateStockStrategy } from '../services/backtestEngine';
 import { isStockKeyBroker, classifyBrokerAttributes } from '../data/mockStocks';
 
 function fmtPrice(v) {
@@ -15,7 +16,10 @@ function fmtPrice(v) {
 export default function StockDecisionPanel({
   stock,
   signal,
+  activeStrategyId = 'tripleWind',
   activeStrategyName,
+  showSignalMarkers = true,
+  onToggleSignalMarkers,
   isMobile,
   isRefreshingStock,
   onBackMobile,
@@ -28,6 +32,11 @@ export default function StockDecisionPanel({
   const [selectedBroker, setSelectedBroker] = useState(null);
   const [dynamicHistoryMap, setDynamicHistoryMap] = useState({});
   const [loadingBrokerKey, setLoadingBrokerKey] = useState('');
+
+  const signalTrades = useMemo(
+    () => (stock ? simulateStockStrategy(stock, activeStrategyId) : []),
+    [stock, activeStrategyId]
+  );
 
   // 切換股票時清空前一支股票的分點選擇狀態（防止跨股殘留）
   useEffect(() => {
@@ -250,10 +259,14 @@ export default function StockDecisionPanel({
         </div>
       </section>
 
-      {/* 2. 乾淨 K 線與單一副圖 */}
+      {/* 2. 乾淨 K 線與單一副圖（含可開關歷史訊號進出點位） */}
       <KlineDecisionChart
         stock={stock}
         signal={signal}
+        signalTrades={signalTrades}
+        showSignalMarkers={showSignalMarkers}
+        onToggleSignalMarkers={onToggleSignalMarkers}
+        activeStrategyName={activeStrategyName}
         selectedBrokerName={selectedBroker?.name || ''}
         selectedBrokerHistory={selectedBrokerHistory}
         subchartMode={subchartMode}

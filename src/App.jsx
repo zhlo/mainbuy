@@ -12,6 +12,7 @@ import {
   computeStockSignals,
   scanStocksByStrategy
 } from './services/strategyEngine';
+import { runBigDataBacktest } from './services/backtestEngine';
 import {
   loadTradesFromStorage,
   saveTradesToStorage,
@@ -20,6 +21,7 @@ import {
 } from './services/journalService';
 import { useIsMobile } from './hooks/useIsMobile';
 import StockDecisionPanel from './components/StockDecisionPanel';
+import StrategyBacktestView from './components/StrategyBacktestView';
 import TradeJournalView, { TradeEntryModal } from './components/TradeJournalView';
 import SettingsDrawer from './components/SettingsDrawer';
 
@@ -62,11 +64,33 @@ export default function App() {
     return merged;
   });
 
-  // 兩大核心主分頁：'screener' (選股) | 'journal' (交易紀錄)
+  // 三大核心主分頁：'screener' (選股) | 'backtest' (回測) | 'journal' (交易紀錄)
   const [activeTab, setActiveTab] = useState('screener');
   const [activeStrategy, setActiveStrategy] = useState('tripleWind');
   const [selectedCode, setSelectedCode] = useState('');
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+
+  // K 線歷史訊號進出點位標示開關（持久化於 localStorage）
+  const [showSignalMarkers, setShowSignalMarkers] = useState(() => {
+    try {
+      const saved = localStorage.getItem('mainbuy_show_signal_markers');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleSignalMarkers = useCallback(() => {
+    setShowSignalMarkers(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('mainbuy_show_signal_markers', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   // 搜尋任意台股代號／股名
   const [searchText, setSearchText] = useState('');
@@ -386,6 +410,10 @@ export default function App() {
     showToast(`已還原 ${importedList.length} 筆交易紀錄`);
   };
 
+  // 全市場大數據策略回測報告（含固定持有一週對照）
+  const backtestReports = useMemo(() => runBigDataBacktest(stocks), [stocks]);
+  const activeBacktest = backtestReports[activeStrategy] || null;
+
   const openPositionsCount = useMemo(
     () => trades.filter(t => t.status === 'open').length,
     [trades]
@@ -417,6 +445,13 @@ export default function App() {
                 onClick={() => setActiveTab('screener')}
               >
                 選股
+              </button>
+              <button
+                type="button"
+                className={`v2-nav-tab ${activeTab === 'backtest' ? 'active' : ''}`}
+                onClick={() => setActiveTab('backtest')}
+              >
+                回測
               </button>
               <button
                 type="button"
@@ -491,7 +526,20 @@ export default function App() {
               </div>
 
               <div className="v2-strategy-brief">
-                <span>{activeStrategyInfo.horizon}</span>
+                <div className="v2-brief-top">
+                  <span>{activeStrategyInfo.horizon}</span>
+                  {activeBacktest && activeBacktest.closedCount > 0 && (
+                    <button
+                      type="button"
+                      className="v2-brief-bt-link"
+                      onClick={() => setActiveTab('backtest')}
+                    >
+                      回測勝率 {activeBacktest.winRate}% · 期望 {activeBacktest.expectancyPct > 0 ? '+' : ''}
+                      {activeBacktest.expectancyPct}% · 1週 {activeBacktest.oneWeek.expectancyPct > 0 ? '+' : ''}
+                      {activeBacktest.oneWeek.expectancyPct}% →
+                    </button>
+                  )}
+                </div>
                 <span>{activeStrategyInfo.summary}</span>
               </div>
 
@@ -556,7 +604,10 @@ export default function App() {
               <StockDecisionPanel
                 stock={selectedStock}
                 signal={selectedSignal}
+                activeStrategyId={activeStrategy}
                 activeStrategyName={activeStrategyInfo.name}
+                showSignalMarkers={showSignalMarkers}
+                onToggleSignalMarkers={handleToggleSignalMarkers}
                 isMobile={isMobile}
                 isRefreshingStock={isRefreshingStock}
                 onBackMobile={() => setMobileDetailOpen(false)}
@@ -565,6 +616,22 @@ export default function App() {
               />
             </section>
           </div>
+        ) : activeTab === 'backtest' ? (
+          <StrategyBacktestView
+            backtestReports={backtestReports}
+            selectedStrategyId={activeStrategy}
+            onSelectStrategy={setActiveStrategy}
+            totalStocksScanned={stocks.length}
+            onJumpToStockWithMarkers={(code, stratId) => {
+              if (stratId) setActiveStrategy(stratId);
+              setShowSignalMarkers(true);
+              const target = stocks.find(s => s.code === code);
+              setActiveTab('screener');
+              if (target) {
+                handleSelectStock(target);
+              }
+            }}
+          />
         ) : (
           <TradeJournalView
             trades={trades}
@@ -591,9 +658,9 @@ export default function App() {
         )}
       </main>
 
-      {/* 手機版極簡雙頁籤底部導覽列 */}
+      {/* 手機版極簡底部導覽列 */}
       {isMobile && !mobileDetailOpen && (
-        <nav className="v2-mobile-tabbar" aria-label="手機主選單">
+        <nav className="v2-mobile-tabbar v2-mobile-tabbar-3" aria-label="手機主選單">
           <button
             type="button"
             className={`v2-mobile-tab ${activeTab === 'screener' ? 'active' : ''}`}
@@ -601,6 +668,14 @@ export default function App() {
           >
             <span className="tab-ic">📊</span>
             <span>選股</span>
+          </button>
+          <button
+            type="button"
+            className={`v2-mobile-tab ${activeTab === 'backtest' ? 'active' : ''}`}
+            onClick={() => setActiveTab('backtest')}
+          >
+            <span className="tab-ic">📈</span>
+            <span>回測</span>
           </button>
           <button
             type="button"

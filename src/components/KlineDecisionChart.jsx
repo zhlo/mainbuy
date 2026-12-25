@@ -3,7 +3,8 @@ import React, { useState, useMemo, useRef } from 'react';
 const RANGE_OPTIONS = [
   { key: '1m', label: '1個月', count: 22 },
   { key: '3m', label: '3個月', count: 66 },
-  { key: '6m', label: '半年', count: 130 }
+  { key: '6m', label: '半年', count: 130 },
+  { key: '1y', label: '1年', count: 250 }
 ];
 
 const SUBCHART_OPTIONS = [
@@ -29,13 +30,17 @@ function fmtSigned(v, suffix = '') {
 export default function KlineDecisionChart({
   stock,
   signal,
+  signalTrades = [],
+  showSignalMarkers = true,
+  onToggleSignalMarkers,
+  activeStrategyName = '',
   selectedBrokerName,
   selectedBrokerHistory,
   subchartMode,
   onChangeSubchartMode,
   isMobile
 }) {
-  const [rangeKey, setRangeKey] = useState(isMobile ? '1m' : '3m');
+  const [rangeKey, setRangeKey] = useState(isMobile ? '3m' : '6m');
   const [hoverIdx, setHoverIdx] = useState(null);
   const svgRef = useRef(null);
 
@@ -45,13 +50,15 @@ export default function KlineDecisionChart({
   );
 
   const sliceCount = useMemo(() => {
-    const opt = RANGE_OPTIONS.find(r => r.key === rangeKey) || RANGE_OPTIONS[1];
+    const opt = RANGE_OPTIONS.find(r => r.key === rangeKey) || RANGE_OPTIONS[2];
     return Math.min(fullKline.length, opt.count);
   }, [rangeKey, fullKline.length]);
 
+  const sliceStart = Math.max(0, fullKline.length - sliceCount);
+
   const bars = useMemo(() => {
     if (fullKline.length === 0) return [];
-    const start = Math.max(0, fullKline.length - sliceCount);
+    const start = sliceStart;
     return fullKline.slice(start).map((b, idx) => {
       const globalIdx = start + idx;
       // 計算 5/20 均量與 ma10（若無預計算）
@@ -237,24 +244,93 @@ export default function KlineDecisionChart({
       ? 'is-down'
       : 'is-flat';
 
+  // 對應目前視窗內的歷史訊號進出點位
+  const { visibleMarkers, barSignalMap, stockHistStats } = useMemo(() => {
+    const list = Array.isArray(signalTrades) ? signalTrades : [];
+    const map = new Map();
+    const visible = [];
+
+    list.forEach((tr, idx) => {
+      const localEntry = tr.entryIdx - sliceStart;
+      const localExit = tr.exitIdx - sliceStart;
+      const entryInView = localEntry >= 0 && localEntry < bars.length;
+      const exitInView = !tr.isOpen && localExit >= 0 && localExit < bars.length;
+      if (entryInView) {
+        map.set(localEntry, { type: 'entry', trade: tr });
+      }
+      if (exitInView) {
+        map.set(localExit, { type: 'exit', trade: tr });
+      }
+      if (entryInView || exitInView) {
+        visible.push({
+          ...tr,
+          key: `${tr.entryIdx}_${tr.exitIdx}_${idx}`,
+          localEntry,
+          localExit,
+          entryInView,
+          exitInView
+        });
+      }
+    });
+
+    const closed = list.filter(tr => !tr.isOpen);
+    const wins = closed.filter(tr => tr.returnPct > 0);
+    const avgRet =
+      closed.length > 0
+        ? Number((closed.reduce((a, b) => a + b.returnPct, 0) / closed.length).toFixed(1))
+        : 0;
+    const winRate = closed.length > 0 ? Math.round((wins.length / closed.length) * 100) : 0;
+    const maxHold = closed.length > 0 ? Math.max(...closed.map(tr => tr.holdDays)) : 0;
+    const hasOpen = list.some(tr => tr.isOpen);
+
+    return {
+      visibleMarkers: visible,
+      barSignalMap: map,
+      stockHistStats: {
+        total: list.length,
+        closedCount: closed.length,
+        winRate,
+        avgRet,
+        maxHold,
+        hasOpen
+      }
+    };
+  }, [signalTrades, sliceStart, bars.length]);
+
+  const activeSignalEvent = showSignalMarkers ? barSignalMap.get(activeIndex) || null : null;
+
   return (
     <div className="v2-chart-card">
-      {/* 頂部控制列：區間切換 + 停損/停利圖例 */}
+      {/* 頂部控制列：區間切換 + 訊號點位開關 + 均線圖例 */}
       <div className="v2-chart-toolbar">
-        <div className="v2-range-pills" role="tablist" aria-label="K線區間">
-          {RANGE_OPTIONS.map(r => (
+        <div className="v2-chart-toolbar-left">
+          <div className="v2-range-pills" role="tablist" aria-label="K線區間">
+            {RANGE_OPTIONS.map(r => (
+              <button
+                key={r.key}
+                type="button"
+                className={`v2-pill-btn ${rangeKey === r.key ? 'active' : ''}`}
+                onClick={() => {
+                  setRangeKey(r.key);
+                  setHoverIdx(null);
+                }}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          {typeof onToggleSignalMarkers === 'function' && (
             <button
-              key={r.key}
               type="button"
-              className={`v2-pill-btn ${rangeKey === r.key ? 'active' : ''}`}
-              onClick={() => {
-                setRangeKey(r.key);
-                setHoverIdx(null);
-              }}
+              className={`v2-marker-toggle ${showSignalMarkers ? 'on' : ''}`}
+              onClick={onToggleSignalMarkers}
+              title="開啟或關閉 K 線圖上的過往訊號進出點位標示"
             >
-              {r.label}
+              <span className="v2-toggle-dot" />
+              訊號點位 {showSignalMarkers ? '開' : '關'}
+              {stockHistStats.total > 0 && <em>{stockHistStats.total}</em>}
             </button>
-          ))}
+          )}
         </div>
         <div className="v2-chart-legend">
           <span className="legend-dot ma5">MA5</span>
@@ -262,6 +338,30 @@ export default function KlineDecisionChart({
           <span className="legend-dot ma20">布林中軌</span>
         </div>
       </div>
+
+      {/* 個股歷史訊號精簡摘要條（開啟點位時顯示） */}
+      {showSignalMarkers && (
+        <div className="v2-signal-hist-strip">
+          <span className="v2-sh-label">{activeStrategyName || '目前策略'} 歷史訊號：</span>
+          {stockHistStats.total === 0 ? (
+            <span className="v2-sh-muted">此股在現有 K 線區間內尚無觸發紀錄</span>
+          ) : (
+            <>
+              <span>觸發 <strong>{stockHistStats.total}</strong> 筆</span>
+              {stockHistStats.closedCount > 0 && (
+                <>
+                  <span>勝率 <strong>{stockHistStats.winRate}%</strong></span>
+                  <span className={stockHistStats.avgRet >= 0 ? 'is-up' : 'is-down'}>
+                    均報 <strong>{stockHistStats.avgRet > 0 ? '+' : ''}{stockHistStats.avgRet}%</strong>
+                  </span>
+                  <span>最長 <strong>{stockHistStats.maxHold}</strong> 天</span>
+                </>
+              )}
+              {stockHistStats.hasOpen && <span className="v2-sh-open">● 訊號持倉中</span>}
+            </>
+          )}
+        </div>
+      )}
 
       {/* 固定高度 2 列查價條：tabular-nums + nowrap 徹底杜絕滑動跳動 */}
       <div className="v2-crosshair-bar">
@@ -276,17 +376,42 @@ export default function KlineDecisionChart({
           </span>
         </div>
         <div className="v2-crosshair-row muted">
-          <span className="v2-ch-cell">量 {Math.round(activeBar?.volume || 0).toLocaleString()}張</span>
-          <span className="v2-ch-cell">MA5 {fmtNum(activeBar?.ma5, 1)}</span>
-          <span className="v2-ch-cell">MA20 {fmtNum(activeBar?.ma20, 1)}</span>
-          <span className="v2-ch-cell">主力 {fmtSigned(activeBar?.mainNet, '張')}</span>
-          <span className="v2-ch-cell">
-            {subchartMode === 'broker' && selectedBrokerName
-              ? `${selectedBrokerName.slice(0, 6)} ${fmtSigned(activeBrokerNet, '張')}`
-              : subchartMode === 'warrant'
-              ? `權證避險 ${fmtSigned(activeBar?.dealerHedgeNet, '張')}`
-              : `外資 ${fmtSigned(activeBar?.foreignNet, '張')}`}
-          </span>
+          {activeSignalEvent ? (
+            <span
+              className={`v2-ch-cell strong ${
+                activeSignalEvent.type === 'entry'
+                  ? 'is-signal-entry'
+                  : activeSignalEvent.trade.returnPct >= 0
+                  ? 'is-up'
+                  : 'is-down'
+              }`}
+              style={{ gridColumn: '1 / -1' }}
+            >
+              {activeSignalEvent.type === 'entry'
+                ? `▲ 訊號進場 ${fmtNum(activeSignalEvent.trade.entryPrice, 2)} · 停損 ${fmtNum(activeSignalEvent.trade.hardStopPrice, 2)} · ${
+                    activeSignalEvent.trade.isOpen
+                      ? `持倉中 (${activeSignalEvent.trade.returnPct > 0 ? '+' : ''}${activeSignalEvent.trade.returnPct}%)`
+                      : `出場 ${activeSignalEvent.trade.exitDate} (${activeSignalEvent.trade.returnPct > 0 ? '+' : ''}${activeSignalEvent.trade.returnPct}% / ${activeSignalEvent.trade.holdDays}天)`
+                  }`
+                : `▼ ${activeSignalEvent.trade.exitReason} ${fmtNum(activeSignalEvent.trade.exitPrice, 2)} · 淨報酬 ${
+                    activeSignalEvent.trade.returnPct > 0 ? '+' : ''
+                  }${activeSignalEvent.trade.returnPct}% · 持有 ${activeSignalEvent.trade.holdDays} 天（進場 ${activeSignalEvent.trade.entryDate}）`}
+            </span>
+          ) : (
+            <>
+              <span className="v2-ch-cell">量 {Math.round(activeBar?.volume || 0).toLocaleString()}張</span>
+              <span className="v2-ch-cell">MA5 {fmtNum(activeBar?.ma5, 1)}</span>
+              <span className="v2-ch-cell">MA20 {fmtNum(activeBar?.ma20, 1)}</span>
+              <span className="v2-ch-cell">主力 {fmtSigned(activeBar?.mainNet, '張')}</span>
+              <span className="v2-ch-cell">
+                {subchartMode === 'broker' && selectedBrokerName
+                  ? `${selectedBrokerName.slice(0, 6)} ${fmtSigned(activeBrokerNet, '張')}`
+                  : subchartMode === 'warrant'
+                  ? `權證避險 ${fmtSigned(activeBar?.dealerHedgeNet, '張')}`
+                  : `外資 ${fmtSigned(activeBar?.foreignNet, '張')}`}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -470,6 +595,96 @@ export default function KlineDecisionChart({
               </g>
             );
           })}
+
+          {/* 過往與最新訊號進／出場點位標示（可開啟關閉） */}
+          {showSignalMarkers &&
+            visibleMarkers.map(tr => {
+              const x1 = xFor(Math.max(0, tr.localEntry));
+              const y1 = yFor(tr.entryPrice);
+              const x2 = xFor(Math.min(bars.length - 1, tr.localExit));
+              const y2 = yFor(tr.exitPrice);
+              const isWin = tr.returnPct >= 0;
+              const exitColor = isWin ? '#F04438' : '#12B76A';
+
+              const entryBar = tr.entryInView ? bars[tr.localEntry] : null;
+              const exitBar = tr.exitInView ? bars[tr.localExit] : null;
+              const entryY = entryBar ? Math.min(mainHeight - 18, yFor(Number(entryBar.low)) + 14) : 0;
+              const exitY = exitBar ? Math.max(16, yFor(Number(exitBar.high)) - 14) : 0;
+
+              return (
+                <g key={tr.key}>
+                  {/* 進出場連線 */}
+                  {tr.entryInView && (tr.exitInView || tr.isOpen) && (
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke={tr.isOpen ? '#3B82F6' : exitColor}
+                      strokeWidth="1.1"
+                      strokeDasharray="3 3"
+                      opacity="0.7"
+                    />
+                  )}
+
+                  {/* 訊號進場點標示 */}
+                  {tr.entryInView && (
+                    <g>
+                      <polygon
+                        points={`${x1},${entryY - 7} ${x1 - 4.5},${entryY - 1} ${x1 + 4.5},${entryY - 1}`}
+                        fill="#3B82F6"
+                      />
+                      <rect
+                        x={x1 - 9}
+                        y={entryY}
+                        width="18"
+                        height="13"
+                        rx="3"
+                        fill="#2563EB"
+                      />
+                      <text
+                        x={x1}
+                        y={entryY + 9.5}
+                        textAnchor="middle"
+                        fill="#FFFFFF"
+                        fontSize="8.5"
+                        fontWeight="700"
+                      >
+                        進
+                      </text>
+                    </g>
+                  )}
+
+                  {/* 訊號出場點標示 */}
+                  {tr.exitInView && (
+                    <g>
+                      <polygon
+                        points={`${x2},${exitY + 7} ${x2 - 4.5},${exitY + 1} ${x2 + 4.5},${exitY + 1}`}
+                        fill={exitColor}
+                      />
+                      <rect
+                        x={x2 - 9}
+                        y={exitY - 13}
+                        width="18"
+                        height="13"
+                        rx="3"
+                        fill={exitColor}
+                      />
+                      <text
+                        x={x2}
+                        y={exitY - 3.5}
+                        textAnchor="middle"
+                        fill="#FFFFFF"
+                        fontSize="8.5"
+                        fontWeight="700"
+                      >
+                        出
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
 
           {/* 十字虛線 */}
           {hoverIdx !== null && bars[hoverIdx] && (
